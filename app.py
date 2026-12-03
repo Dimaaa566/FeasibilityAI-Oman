@@ -1,3 +1,4 @@
+import time
 import streamlit as st, pandas as pd, json, html, math, re
 from pathlib import Path
 from economics import calculate
@@ -15,9 +16,11 @@ for k,v in {'step':0,'sources':[],'a':{},'basis':{},'project':'','unit':'tonne',
  if k not in S:S[k]=v
 
 def go(i): S.step=i;st.rerun()
-def research(query=''):
+def research(query='',attempt=0):
  with st.spinner('Searching live public and academic sources…'):
-  records,errors=collect(S.project,extra=query)
+  started=time.monotonic()
+  records,errors=collect(S.project,extra=query,attempt=attempt)
+  st.caption(f'Search completed in {time.monotonic()-started:.1f} seconds.')
   known={r['url']:r for r in S.sources}
   for r in records:
    if r['url'] not in known:
@@ -38,6 +41,11 @@ def refs(item):
 def evidence(item):
  q=str(item.get('quote','')).strip(); norm=lambda x:' '.join(x.lower().split())
  return [r for r in refs(item) if len(q)>=12 and norm(q) in norm(r['text'])]
+def site_evidence(item):
+ # Require site name in cited title or excerpt, not a verbatim AI quotation.
+ name=str(item.get('name','')).strip().lower()
+ aliases=[name]+[w for w in re.findall(r'[a-z]+',name) if len(w)>3 and w not in {'oman','industrial','special','economic','zone','free','city','port','estate','park'}]
+ return [r for r in refs(item) if name and any(re.search(r'\b'+re.escape(w)+r'\b', (r['title']+' '+r['text']).lower()) for w in aliases if w)]
 def links(rs):
  for r in rs:st.markdown(f"[{r['id']}: {r['title']}]({r['url']}) — {r['kind']}")
 def number(item,k):
@@ -63,10 +71,19 @@ def extract(keys,records=None):
   out[k]={'value':v,'basis':str(item.get('basis','')),'quote':q,'links':[r['url'] for r in rs],'status':'Excerpt matched — unit and applicability require review'}
  return out
 
+def stage_result(key,fn):
+ result=fn()
+ if key=='locations' and not any(site_evidence(x) for x in result.get('sites',[]) if isinstance(x,dict)):
+  raise RuntimeError('No cited site matched the retrieved evidence. Retry to run a new search.')
+ if key=='engineering' and not any(evidence(x) for x in result.get('routes',[]) if isinstance(x,dict)):
+  raise RuntimeError('No documented route matched. Retry to run a new search.')
+ return {'result':result,'sources':S.sources}
+def retry(key):
+ S.done.pop(key,None);S[key+'_attempt']=S.get(key+'_attempt',0)+1;st.rerun()
 def run_once(key,fn):
  if key not in S.done:
   try:
-   S.done[key]=cached('stage',[key,S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,S.get('case'),S.a],lambda: {'result':fn(),'sources':S.sources})
+   S.done[key]=cached('stage',[key,S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,S.get('case'),S.a,S.get(key+'_attempt',0)],lambda: stage_result(key,fn))
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
   except Exception as e:st.error('Research/AI request failed: '+str(e))
  return S.done.get(key)
@@ -85,7 +102,7 @@ def show(m):
  if m:st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.sources=[];S.site=None;S.route=None
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V3')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V3.1')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -120,18 +137,21 @@ if S.step==0:
   saved_sources=list(S.sources);reset_downstream();S.sources=saved_sources;S.project=p;S.unit=u;S.capacity=c or cases[mode]['capacity'];S.case=mode;go(1)
 elif S.step==1:
  def locations():
-  rr=research('Oman industrial zones utilities feedstock logistics incentives official')
+  rr=research('Oman industrial zones utilities feedstock logistics incentives official',S.get('locations_attempt',0))
   return ask(f'Screen out office parks, airports and unsuitable zones for heavy industry unless project-specific evidence supports them. Never merge distinct locations. Compare Oman locations for {S.project} at {S.capacity} {S.unit}/year. Return sites array with name, basis, quote, source_ids, limitations. Rank by evidence of project suitability; prioritize project-specific industrial activity, feedstock, utilities, export logistics and land. No invented scores. Discover all relevant Oman industrial locations from evidence, including smaller industrial cities and free zones; do not restrict to a fixed list. Compare project-specific suitability and explicitly state unknowns.',rr)
  result=run_once('locations',locations) or {};valid=[]
  for item in result.get('sites',[]):
-  rs=evidence(item)
+  rs=site_evidence(item)
   if rs and item.get('name'):
-   valid.append(item['name']);st.subheader(item['name']);st.write(item.get('basis',''),item.get('limitations',''));st.caption(item.get('quote',''));links(rs)
+   valid.append(item['name']);st.subheader(item['name']);st.write(item.get('basis',''),item.get('limitations',''));st.caption('Site mention matched; suitability and claims require review.');links(rs)
  if valid:st.info('AI provisional recommendation: '+valid[0]+' — review cited evidence before approval.')
  else:st.warning('No location recommendation with matching evidence. Retry research or select a location provisionally.')
  options=list(dict.fromkeys(valid));site=st.radio('Approve location',options,index=options.index(S.site) if S.site in options else None) if options else None
- if not options:st.info('Research must identify a supported location before approval.')
- if st.button('Retry location research'):st.rerun()
+ if not options:st.info('Retry live research or explicitly select an unverified provisional location.')
+ if not options:
+  provisional=st.text_input('Provisional location (optional; not AI verified)')
+  if provisional.strip() and st.checkbox('I accept this unverified location for preliminary screening'):site=provisional.strip()
+ if st.button('Retry location research'):retry('locations')
  if st.button('Approve location & continue',type='primary',disabled=not site):
   if S.site!=site:
    for k in ['engineering','investment','recommendations','alternatives']:S.done.pop(k,None)
@@ -139,7 +159,7 @@ elif S.step==1:
   S.site=site;go(2)
 elif S.step==2:
  def engineering():
-  rr=research(f'{S.site} commercial process technology equipment process flow safety')
+  rr=research(f'{S.site} commercial process technology equipment process flow safety',S.get('engineering_attempt',0))
   return ask(f'For {S.project}, compare documented technologies for every major production stage, including alternative equipment technologies and maturity, efficiency, cost and resource needs. Distinguish greenfield from retrofit. Provide integrated alternative configurations with stage-specific technology choices in their names. Return routes array with name, basis, quote, source_ids, equipment list, limitations; risks array with hazard, mitigation, quote, source_ids.',rr)
  result=run_once('engineering',engineering) or {};routes=[r for r in result.get('routes',[]) if r.get('name') and evidence(r)]
  for r in routes:st.subheader(r['name']);st.write(r.get('basis'),r.get('limitations'));links(evidence(r))
@@ -150,7 +170,7 @@ elif S.step==2:
    if S.route!=r['name']:S.done.pop('investment',None);S.a={};S.basis={}
    S.route=r['name'];go(3)
  else:st.warning('No documented route found.');
- if st.button('Retry engineering research'):st.rerun()
+ if st.button('Retry engineering research'):retry('engineering')
 elif S.step==3:
  def investment():
   out={'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':[]}}
@@ -165,9 +185,10 @@ elif S.step==3:
  table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence'),'Basis':proposed.get(k,{}).get('basis',''),'Reference':'; '.join(proposed.get(k,{}).get('links',[]))} for k,u in units.items()];st.dataframe(pd.DataFrame(table),hide_index=True)
  missing=[k for k in units if k not in proposed];st.write('Missing evidence:',', '.join(missing) or 'None')
  if missing and st.button('Search missing parameters again'):
+  S['investment_attempt']=S.get('investment_attempt',0)+1
   try:
    for group in [missing[i:i+8] for i in range(0,len(missing),8)]:
-    rr=research(f'{S.site} {S.route} '+ ' '.join(group));proposed.update(extract(group,rr))
+    rr=research(f'{S.site} {S.route} '+ ' '.join(group),S.get('investment_attempt',0));proposed.update(extract(group,rr))
    S.done['investment']=proposed;st.rerun()
   except Exception as e:st.error(str(e))
  if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing)):
