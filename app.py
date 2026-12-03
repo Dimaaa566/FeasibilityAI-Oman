@@ -28,6 +28,8 @@ def metrics(a):
  try:return calculate(a)
  except (KeyError,ValueError,ZeroDivisionError) as e:return None,[]
 m,rows=metrics(a)
+zero_fallbacks=[k for k in a if 'UNRESOLVED ZERO FALLBACK' in basis.get(k,'')]
+if zero_fallbacks: st.warning('Incomplete screening: unresolved zero placeholders for '+', '.join(zero_fallbacks)+'. Do not rely on profitability or investment recommendations.')
 if section=='Project & research':
  st.header('Project definition and live evidence');st.write('Enter a project title, choose a saleable unit, and run research. Review all numerical assumptions before relying on results.')
  if sources:st.dataframe(pd.DataFrame(sources)[['id','topic','title','url','kind']],hide_index=True);st.caption(f"Search stage: {st.session_state.get('elapsed',0):.1f} seconds")
@@ -51,6 +53,26 @@ if section=='Project & research':
       if k=='hours' and v>8760 or k=='years' and v>100: continue
       proposals[k]={'Parameter':k,'Value':float(v),'Unit':u,'Basis':'Unverified AI proposal: '+str(detail.get('basis',bases.get(k,'No basis supplied'))),'Source IDs (unverified)':str(detail.get('source_ids',[]))}
     except Exception as e: failures.append(str(e))
+   missing={k:u for group in groups for k,u in group.items() if k not in proposals}
+   if missing:
+    try:
+     retry=ask_json(f'For {project} at {site}, saleable unit {unit}, fill missing parameters {missing}. Existing proposals: {json.dumps(proposals)}. Return mapping of parameter to object with value, basis, source_ids. Use zero for non-applicable costs or consumption, explaining why; otherwise provide defensible preliminary estimate or null. Rates are fractions. Evidence: '+context(sources)[:6000])
+     for k,u in missing.items():
+      item=retry.get('values',retry).get(k); detail=item if isinstance(item,dict) else {}; v=detail.get('value') if detail else item
+      if isinstance(v,bool): continue
+      try: v=float(v)
+      except (TypeError,ValueError): continue
+      if not __import__('math').isfinite(v) or v<0 or (u=='fraction' and v>1): continue
+      if k in ('years','loan_years','tax_holiday') and v!=int(v): continue
+      if k in ('capacity','utilization','hours','years','loan_years') and v<=0: continue
+      if (k=='hours' and v>8760) or (k=='years' and v>100): continue
+      proposals[k]={'Parameter':k,'Value':v,'Unit':u,'Basis':'Unverified AI follow-up: '+str(detail.get('basis','No basis supplied')),'Source IDs (unverified)':str(detail.get('source_ids',[]))}
+    except Exception as e: failures.append(str(e))
+   for group in groups:
+    for k,u in group.items():
+     if k not in proposals and k not in ('capacity','utilization','hours','years','loan_years'):
+      proposals[k]={'Parameter':k,'Value':0.0,'Unit':u,'Basis':'UNRESOLVED ZERO FALLBACK — missing estimate; not evidence of zero cost or consumption. Screening only.','Source IDs (unverified)':'[]'}
+   st.session_state.pop('proposal_selection',None)
    st.session_state.proposals=proposals
    if proposals: st.success(f'{len(proposals)} numerical proposals generated. Review and approve below.')
    else: st.warning('No usable numerical proposals returned. No assumptions changed.')
@@ -126,9 +148,9 @@ elif section=='Scenarios & sensitivity':
  else:st.info('Complete the investment assumptions first.')
 elif section=='Decision & report':
  st.header('Preliminary investment decision');st.write('Selected site:',site,'| Route:',st.session_state.get('route','Not selected'))
- if m:st.subheader('Conditional further study' if m['NPV, project (OMR)']>0 else 'Reconsider investment assumptions');st.write(m);st.warning('Not investment approval. Verify assumptions, site and technical feasibility.')
- else:st.warning('Insufficient financial assumptions for a decision.')
- report={'project':project,'unit':unit,'site':site,'route':st.session_state.get('route'),'assumptions':a,'basis':basis,'metrics':m,'cashflows':rows,'engineering':st.session_state.get('analysis',{}),'sources':sources};st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report','<html><meta charset=utf-8><h1>Preliminary feasibility assessment</h1><p>Unverified assumptions require review.</p>'+''.join('<h2>'+html.escape(k)+'</h2><pre style="white-space:pre-wrap">'+html.escape(json.dumps(v,indent=2))+'</pre>' for k,v in report.items())+'</html>','report.html','text/html')
+ if m and not zero_fallbacks:st.subheader('Conditional further study' if m['NPV, project (OMR)']>0 else 'Reconsider investment assumptions');st.write(m);st.warning('Not investment approval. Verify assumptions, site and technical feasibility.')
+ else:st.warning('Insufficient verified assumptions for a decision; unresolved zero placeholders must be resolved.')
+ report={'project':project,'unit':unit,'site':site,'route':st.session_state.get('route'),'assumptions':a,'basis':basis,'unresolved_zero_fallbacks':zero_fallbacks,'metrics':m,'cashflows':rows,'engineering':st.session_state.get('analysis',{}),'sources':sources};st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report','<html><meta charset=utf-8><h1>Preliminary feasibility assessment</h1><p>Unverified assumptions require review.</p>'+''.join('<h2>'+html.escape(k)+'</h2><pre style="white-space:pre-wrap">'+html.escape(json.dumps(v,indent=2))+'</pre>' for k,v in report.items())+'</html>','report.html','text/html')
 else:
  st.header('Source library and Oman parameter register');st.dataframe(pd.DataFrame(json.loads(sources_file.read_text())),hide_index=True)
  for s in sources:
