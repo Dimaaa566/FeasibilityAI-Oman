@@ -17,10 +17,14 @@ def go(i): S.step=i;st.rerun()
 def research(query=''):
  with st.spinner('Searching live public and academic sources…'):
   records,errors=collect(S.project,extra=query)
-  known={r['url'] for r in S.sources}
+  known={r['url']:r for r in S.sources}
   for r in records:
    if r['url'] not in known:
-    r['id']=len(S.sources)+1;S.sources.append(r);known.add(r['url'])
+    r['id']=len(S.sources)+1;S.sources.append(r);known[r['url']]=r
+   else:
+    r['id']=known[r['url']]['id']
+    known[r['url']].update(r)
+  S['search_errors']=errors
   if errors:st.caption('Some searches were unavailable; coverage may be incomplete.')
  return records
 
@@ -93,6 +97,7 @@ if S.step==0:
  mode=st.selectbox('Assessment type',['New industrial project']+list(cases))
  p=st.text_input('Project name',S.project or (mode if mode in cases else ''))
  u=st.text_input('Product unit',S.unit)
+ if S.get('apply_capacity') is not None: S['capacity_input']=S.pop('apply_capacity')
  c=st.number_input('Target annual production capacity',min_value=0.,value=float(S.capacity or 0),key='capacity_input');st.caption('Annual nameplate output in '+u+'/year. Zero means not selected.')
  if st.button('Suggest suitable capacity using AI',disabled=not p.strip()):
   S.project=p;S.unit=u;rr=research('commercial plant annual production capacity '+u)
@@ -103,12 +108,15 @@ if S.step==0:
   v=number(item,'capacity');rs=evidence(item)
   if v and rs:options.append(v);st.write(v,item.get('basis'),item.get('quote'));links(rs)
  chosen=st.selectbox('Use a published capacity benchmark (optional)',[None]+options)
+ if chosen and st.button('Use recommended capacity'):
+  S['apply_capacity']=float(chosen);st.rerun()
+ if 'capacity_suggestion' in S.done and not options:st.warning('No matching capacity benchmark found. Retry or enter your target capacity.')
  if st.button('Start assessment',type='primary',disabled=not p.strip() or not (chosen or c or mode in cases)):
-  reset_downstream();S.project=p;S.unit=u;S.capacity=chosen or c or cases[mode]['capacity'];S.case=mode;go(1)
+  saved_sources=list(S.sources);reset_downstream();S.sources=saved_sources;S.project=p;S.unit=u;S.capacity=chosen or c or cases[mode]['capacity'];S.case=mode;go(1)
 elif S.step==1:
  def locations():
-  rr=research('Oman industrial zones Duqm Sohar Salalah Sur Rusayl Nizwa utilities feedstock logistics incentives official')
-  return ask(f'Compare Oman locations for {S.project} at {S.capacity} {S.unit}/year. Return sites array with name, basis, quote, source_ids, limitations. Rank by evidence of project suitability; no invented scores. Include Duqm, Sohar, Salalah, Sur, Rusayl and Nizwa where evidence exists.',rr)
+  rr=research('Oman industrial zones utilities feedstock logistics incentives official')
+  return ask(f'Compare Oman locations for {S.project} at {S.capacity} {S.unit}/year. Return sites array with name, basis, quote, source_ids, limitations. Rank by evidence of project suitability; no invented scores. Discover all relevant Oman industrial locations from evidence, including smaller industrial cities and free zones; do not restrict to a fixed list. Compare project-specific suitability and explicitly state unknowns.',rr)
  result=run_once('locations',locations) or {};valid=[]
  for item in result.get('sites',[]):
   rs=evidence(item)
@@ -116,9 +124,10 @@ elif S.step==1:
    valid.append(item['name']);st.subheader(item['name']);st.write(item.get('basis',''),item.get('limitations',''));st.caption(item.get('quote',''));links(rs)
  if valid:st.info('AI provisional recommendation: '+valid[0]+' — review cited evidence before approval.')
  else:st.warning('No location recommendation with matching evidence. Retry research or select a location provisionally.')
- options=list(dict.fromkeys(valid+['Duqm','Sohar','Salalah','Sur','Rusayl','Nizwa']));site=st.radio('Approve location',options,index=options.index(S.site) if S.site in options else 0)
+ options=list(dict.fromkeys(valid));site=st.radio('Approve location',options,index=options.index(S.site) if S.site in options else None) if options else None
+ if not options:st.info('Research must identify a supported location before approval.')
  if st.button('Retry location research'):S.done.pop('locations',None);st.rerun()
- if st.button('Approve location & continue',type='primary'):
+ if st.button('Approve location & continue',type='primary',disabled=not site):
   if S.site!=site:
    for k in ['engineering','investment','recommendations','alternatives']:S.done.pop(k,None)
    S.a={};S.basis={};S.route=None
@@ -192,7 +201,7 @@ else:
  if not actions:st.info('No source-supported improvement actions retrieved yet.')
  if m and st.button('Research and recalculate alternative locations'):
   alternatives=[]
-  for site in ['Duqm','Sohar','Salalah','Sur','Rusayl','Nizwa']:
+  for site in dict.fromkeys(r['name'] for r in S.done.get('locations',{}).get('sites',[]) if r.get('name') and evidence(r)):
    if site==S.site:continue
    rr=research(f'{site} industrial land electricity water gas tariff infrastructure tax customs logistics costs')
    old=S.site;S.site=site
@@ -209,8 +218,10 @@ else:
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report','<html><meta charset=utf-8><h1>FeasibilityAI | Oman</h1>'+''.join('<h2>'+html.escape(k)+'</h2><pre style="white-space:pre-wrap">'+html.escape(json.dumps(v,indent=2))+'</pre>' for k,v in report.items())+'</html>','report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)
-with st.expander('Source library'):
+with st.expander('Source library and search diagnostics'):
+ st.write(f'{len(S.sources)} retrieved sources')
  links(S.sources)
+ for err in S.get('search_errors',[]):st.write(err)
 with st.expander('Ask FeasibilityAI'):
  q=st.text_input('Question')
  if st.button('Research and answer',disabled=not q.strip()):
