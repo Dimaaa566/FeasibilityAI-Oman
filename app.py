@@ -12,7 +12,7 @@ cases=json.loads((ROOT/'data/cases.json').read_text()); sources_file=ROOT/'data/
 with st.sidebar:
  mode=st.selectbox('Workspace basis',['New industrial project']+list(cases));project=st.text_input('Project title', '' if mode=='New industrial project' else mode,key='title_'+mode);unit=st.text_input('Saleable unit','tonne');site=st.selectbox('Candidate location',['Sohar','Duqm','Salalah','Rusayl (Muscat)','Sur','Nizwa','Other']);run=st.button('Research live sources',type='primary');section=st.radio('Workspace',['Project & research','Engineering','Location comparison','Investment model','Scenarios & sensitivity','Decision & report','Source library'])
 if st.session_state.get('project_key')!=(mode,project,unit):
- for k in ['a','sources','analysis','errors','site_inputs','basis','route','site_answer','site_editor']:st.session_state.pop(k,None)
+ for k in ['a','sources','analysis','errors','site_inputs','basis','route','site_answer','site_editor','proposals','proposal_selection']:st.session_state.pop(k,None)
  st.session_state.project_key=(mode,project,unit)
 if 'a' not in st.session_state:st.session_state.a=dict(cases[mode]) if mode in cases else {};st.session_state.basis={k:'Illustrative test assumption; not market evidence' for k in st.session_state.a}
 if run and project:
@@ -32,13 +32,41 @@ if section=='Project & research':
  st.header('Project definition and live evidence');st.write('Enter a project title, choose a saleable unit, and run research. Review all numerical assumptions before relying on results.')
  if sources:st.dataframe(pd.DataFrame(sources)[['id','topic','title','url','kind']],hide_index=True);st.caption(f"Search stage: {st.session_state.get('elapsed',0):.1f} seconds")
  if st.button('AI proposes preliminary numerical assumptions',disabled=not bool(project)):
-  with st.spinner('Interpreting retrieved evidence…'):
-   try:
-    schema={k:None for k in next(iter(cases.values()))};result=ask_json(f'Project {project}, unit {unit}, location {site}. Propose numerical screening assumptions in OMR and fractions (not percentages), capacity units/year, energy kWh/unit, water m3/unit, gas m3/unit, prices per unit. Use null when unsupported; explicitly label judgment. JSON keys values and basis, each containing these keys: {schema}. Evidence: '+context(sources)[:4500]);
-    for k,v in result.get('values',{}).items():
-     if k in schema and isinstance(v,(int,float)) and not isinstance(v,bool) and v>=0:a[k]=v;basis[k]='Unverified AI proposal: '+str(result.get('basis',{}).get(k,''))
-    st.success('Proposals saved for review in Investment model.')
-   except Exception as e:st.error(str(e))
+  with st.spinner('Interpreting retrieved evidence in parameter groups…'):
+   proposals={}; failures=[]
+   groups=[{'capacity':'units/year','utilization':'fraction','hours':'hours/year','years':'years','equipment':'OMR','installation':'OMR','construction':'OMR','infrastructure':'OMR','working_capital':'OMR','contingency':'fraction','import_share':'fraction'}, {'raw':'OMR/unit','logistics':'OMR/unit','other':'OMR/unit','energy':'kWh/unit','tariff':'OMR/kWh','water':'m3/unit','water_price':'OMR/m3','gas':'m3/unit','gas_price':'OMR/m3','labor':'OMR/year','maintenance':'OMR/year','land':'OMR/year','overhead':'OMR/year'}, {'price':'OMR/unit','byproduct':'OMR/unit','customs':'fraction','vat':'fraction','vat_recovery':'fraction','tax':'fraction','tax_holiday':'years','debt_share':'fraction','interest':'fraction','loan_years':'years','discount':'fraction'}]
+   for group in groups:
+    try:
+     result=ask_json(f'Preliminary screening for {project}, saleable unit {unit}, site {site}. Return exactly one JSON object mapping each parameter name to an object with numeric value, basis (short explanation), and source_ids (list). Parameters and units: {group}. Use evidence where applicable; otherwise give a reasonable project-specific illustrative engineering or financial assumption, explicitly labeled estimate, or null if not defensible. Never invent source IDs. Rates are fractions, not percentages. Annual costs are totals. Integer years; loan term must not exceed project life. Evidence: '+context(sources)[:8500])
+     values=result.get('values',result); bases=result.get('basis',{})
+     for k,u in group.items():
+      item=values.get(k); detail=item if isinstance(item,dict) else {}; v=detail.get('value') if detail else item
+      if isinstance(v,str):
+       try: v=float(v.replace(',',''))
+       except ValueError: continue
+      if isinstance(v,bool) or not isinstance(v,(int,float)) or not __import__('math').isfinite(v) or v<0: continue
+      if u=='fraction' and v>1: continue
+      if k in ('years','loan_years','tax_holiday') and v!=int(v): continue
+      if k in ('capacity','utilization','hours','years','loan_years') and v<=0: continue
+      if k=='hours' and v>8760 or k=='years' and v>100: continue
+      proposals[k]={'Parameter':k,'Value':float(v),'Unit':u,'Basis':'Unverified AI proposal: '+str(detail.get('basis',bases.get(k,'No basis supplied'))),'Source IDs (unverified)':str(detail.get('source_ids',[]))}
+    except Exception as e: failures.append(str(e))
+   st.session_state.proposals=proposals
+   if proposals: st.success(f'{len(proposals)} numerical proposals generated. Review and approve below.')
+   else: st.warning('No usable numerical proposals returned. No assumptions changed.')
+   for failure in failures: st.warning(failure)
+ if st.session_state.get('proposals'):
+  st.subheader('Review AI numerical proposals')
+  st.warning('All proposals are unverified screening assumptions. Check units, evidence and suitability before approval.')
+  proposed=st.session_state.proposals
+  st.dataframe(pd.DataFrame(list(proposed.values())),hide_index=True)
+  selected=st.multiselect('Parameters to apply',list(proposed),default=list(proposed),key='proposal_selection')
+  if st.button('Approve and apply selected assumptions',disabled=not bool(selected)):
+   candidate={**a,**{k:proposed[k]['Value'] for k in selected}}
+   if 'years' in candidate and 'loan_years' in candidate and candidate['loan_years']>candidate['years']: st.error('Loan term exceeds project lifetime. Exclude one of these proposals and correct it in Investment model.')
+   else:
+    for k in selected: a[k]=proposed[k]['Value'];basis[k]=proposed[k]['Basis']+' | Source IDs: '+proposed[k]['Source IDs (unverified)']
+    st.success(f'{len(selected)} assumptions applied. Open Investment model to review calculations.')
  if st.session_state.get('errors'):st.expander('Search diagnostics').write(st.session_state.errors)
 elif section=='Engineering':
  st.header('Technology alternatives and conceptual process design')
