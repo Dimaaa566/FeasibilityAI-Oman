@@ -1,4 +1,5 @@
-import time
+import time, os
+from location_support import discover
 import streamlit as st, pandas as pd, json, html, math, re
 from pathlib import Path
 from economics import calculate
@@ -83,7 +84,7 @@ def retry(key):
 def run_once(key,fn):
  if key not in S.done:
   try:
-   S.done[key]=cached('stage',[key,S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,S.get('case'),S.a,S.get(key+'_attempt',0)],lambda: stage_result(key,fn))
+   S.done[key]=cached('location_snapshot' if key=='locations' else 'stage',[key,' '.join(S.project.casefold().split()),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a] + ([] if key=='locations' else [S.get(key+'_attempt',0)]),lambda: stage_result(key,fn))
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
   except Exception as e:st.error('Research/AI request failed: '+str(e))
  return S.done.get(key)
@@ -102,7 +103,8 @@ def show(m):
  if m:st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.sources=[];S.site=None;S.route=None
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V3.1')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V3.2')
+if not (os.getenv('ASSESSMENT_GITHUB_TOKEN') and os.getenv('ASSESSMENT_GITHUB_REPO')):st.caption('Temporary cache only: results may change after server restart. Configure persistent snapshot storage.')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -120,8 +122,16 @@ if S.step==0:
  if S.get('apply_capacity') is not None: S['capacity_input']=S.pop('apply_capacity')
  c=st.number_input('Target annual production capacity',min_value=0.,value=float(S.capacity or 0),key='capacity_input');st.caption('Annual nameplate output in '+u+'/year. Zero means not selected.')
  if st.button('Suggest suitable capacity using AI',disabled=not p.strip()):
-  S.project=p;S.unit=u;rr=research('commercial plant annual production capacity '+u)
-  try:S.done['capacity_suggestion']=ask(f'Find published annual capacity benchmarks for {p} in {u}/year. Return options array containing exactly ONE recommended published benchmark with value, quote, source_ids, basis. Basis must justify scale using numerical international comparisons, Oman demand/export evidence where available, resource constraints and uncertainty. Cite source IDs inline. No invented values.',rr)
+  S.project=p;S.unit=u
+  def capacity_snapshot():
+   rr=research('commercial plant annual production capacity '+u)
+   result=ask(f'Find one published annual capacity benchmark for {p} in {u}/year. Return options array with exactly one item: value, quote, source_ids, basis. Explain operating hours and conversion if applicable. No unsupported market figures. Cite source IDs inline. State uncertainty.',rr)
+   valid=[x for x in result.get('options',[]) if number(x,'capacity') and evidence(x)]
+   if not valid:raise RuntimeError('No matching capacity evidence; retry later.')
+   return {'result':{'options':valid[:1]},'sources':list(S.sources)}
+  try:
+   saved=cached('capacity_snapshot',[' '.join(p.casefold().split()),u.strip().casefold(),float(c)],capacity_snapshot)
+   S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
   except Exception as e:st.error(str(e))
  options=[]
  for item in S.done.get('capacity_suggestion',{}).get('options',[]):
@@ -138,20 +148,29 @@ if S.step==0:
 elif S.step==1:
  def locations():
   rr=research('Oman industrial zones utilities feedstock logistics incentives official',S.get('locations_attempt',0))
-  return ask(f'Screen out office parks, airports and unsuitable zones for heavy industry unless project-specific evidence supports them. Never merge distinct locations. Compare Oman locations for {S.project} at {S.capacity} {S.unit}/year. Return sites array with name, basis, quote, source_ids, limitations. Rank by evidence of project suitability; prioritize project-specific industrial activity, feedstock, utilities, export logistics and land. No invented scores. Discover all relevant Oman industrial locations from evidence, including smaller industrial cities and free zones; do not restrict to a fixed list. Compare project-specific suitability and explicitly state unknowns.',rr)
+  candidates=discover(rr)
+  try:
+   result=ask(f'Screen out office parks, airports and unsuitable zones for heavy industry unless project-specific evidence supports them. Never merge distinct locations. Compare Oman locations for {S.project} at {S.capacity} {S.unit}/year. Return sites array with name, basis, quote, source_ids, limitations. Rank by evidence of project suitability; prioritize project-specific industrial activity, feedstock, utilities, export logistics and land. No invented scores. Discover all relevant Oman industrial locations from evidence, including smaller industrial cities and free zones; do not restrict to a fixed list. Compare project-specific suitability and explicitly state unknowns.',rr)
+   valid=[x for x in result.get('sites',[]) if isinstance(x,dict) and site_evidence(x)]
+   if valid:return {'sites':valid}
+  except Exception as e:st.warning('AI comparison unavailable: '+str(e))
+  if candidates:return {'sites':candidates,'provisional':True}
+  raise RuntimeError('No industrial location evidence retrieved. See diagnostics.')
+
  result=run_once('locations',locations) or {};valid=[]
  for item in result.get('sites',[]):
   rs=site_evidence(item)
   if rs and item.get('name'):
    valid.append(item['name']);st.subheader(item['name']);st.write(item.get('basis',''),item.get('limitations',''));st.caption('Site mention matched; suitability and claims require review.');links(rs)
- if valid:st.info('AI provisional recommendation: '+valid[0]+' — review cited evidence before approval.')
+ if valid and result.get('provisional'):st.warning('Evidence-based candidate list only, ordered by source count, not suitability. Select provisionally; no verified recommendation.')
+ elif valid:st.info('AI provisional recommendation: '+valid[0]+' — review cited evidence before approval.')
  else:st.warning('No location recommendation with matching evidence. Retry research or select a location provisionally.')
  options=list(dict.fromkeys(valid));site=st.radio('Approve location',options,index=options.index(S.site) if S.site in options else None) if options else None
  if not options:st.info('Retry live research or explicitly select an unverified provisional location.')
  if not options:
   provisional=st.text_input('Provisional location (optional; not AI verified)')
   if provisional.strip() and st.checkbox('I accept this unverified location for preliminary screening'):site=provisional.strip()
- if st.button('Retry location research'):retry('locations')
+ if not valid and st.button('Retry location research'):retry('locations')
  if st.button('Approve location & continue',type='primary',disabled=not site):
   if S.site!=site:
    for k in ['engineering','investment','recommendations','alternatives']:S.done.pop(k,None)
