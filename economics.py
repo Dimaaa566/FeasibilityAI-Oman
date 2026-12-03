@@ -1,0 +1,31 @@
+import math
+import numpy_financial as nf
+# All money in OMR; rates are fractions. Constant real annual operations.
+def calculate(a):
+ q=a['capacity']*a['utilization']; n=int(a['years']); d=a['discount'];
+ if q<=0 or n<1 or d<0: raise ValueError('Positive output and lifetime required')
+ direct=sum(a[k] for k in ('equipment','installation','construction','infrastructure'))
+ duty=a['equipment']*a['import_share']*a['customs']; contingency=(direct+duty)*a['contingency']; vat=(direct+duty+contingency)*a['vat']*(1-a['vat_recovery']); fixed_cap=direct+duty+contingency+vat; tci=fixed_cap+a['working_capital'];
+ if tci<=0: raise ValueError('Positive investment required')
+ variable_unit=sum(a[k] for k in ('raw','logistics','other'))+a['energy']*a['tariff']+a['water']*a['water_price']+a['gas']*a['gas_price']; variable=q*variable_unit; fixed=a['labor']+a['maintenance']+a['land']+a['overhead']; revenue=q*(a['price']+a['byproduct']); dep=fixed_cap/n; debt=tci*a['debt_share']; term=int(a['loan_years']); payment=float(-nf.pmt(a['interest'],term,debt)) if debt else 0; balance=debt
+ project=[-tci]; equity=[-(tci-debt)]; rows=[]; profits=[]
+ for y in range(1,n+1):
+  interest=balance*a['interest'] if y<=term else 0; principal=min(balance,max(0,payment-interest)) if y<=term else 0; balance-=principal; ebit=revenue-variable-fixed-dep; rate=0 if y<=a['tax_holiday'] else a['tax']; tax=max(0,ebit)*rate; equity_tax=max(0,ebit-interest)*rate; profit=ebit-interest-equity_tax; profits.append(profit); recovery=a['working_capital'] if y==n else 0; p=ebit-tax+dep+recovery; e=profit+dep-principal+recovery; project.append(p);equity.append(e);rows.append(dict(year=y,revenue=revenue,variable=variable,fixed=fixed,depreciation=dep,interest=interest,principal=principal,tax=equity_tax,net_profit=profit,project_cash=p,equity_cash=e,cumulative=sum(project)))
+ def payback(flows,rate):
+  total=flows[0]
+  for y,f in enumerate(flows[1:],1):
+   f=f/(1+rate)**y
+   if total<0<=total+f:return y-1-total/f
+   total+=f
+  return None
+ def npv_price(price):
+  ebit=q*(price+a['byproduct'])-variable-fixed-dep
+  return float(nf.npv(d,[-tci]+[ebit-max(0,ebit)*(0 if y<=a['tax_holiday'] else a['tax'])+dep+(a['working_capital'] if y==n else 0) for y in range(1,n+1)]))
+ lo=0;hi=max(1,a['price'],(variable+fixed+tci)/q)
+ while npv_price(hi)<0:hi*=2
+ for _ in range(70):
+  mid=(lo+hi)/2
+  if npv_price(mid)<0:lo=mid
+  else:hi=mid
+ irr=float(nf.irr(project)); margin=a['price']+a['byproduct']-variable_unit
+ return {'TCI (OMR)':tci,'Annual fixed OPEX (OMR)':fixed,'Annual variable OPEX (OMR)':variable,'Annual revenue (OMR)':revenue,'Annual net profit, year 1 (OMR)':profits[0],'Unit production cost (OMR/unit)':(variable+fixed+dep)/q,'MSP, NPV=0 (OMR/unit)':(lo+hi)/2,'NPV, project (OMR)':float(nf.npv(d,project)),'IRR, project (%)':irr*100 if math.isfinite(irr) else None,'ROI, year 1 project (%)':100*(revenue-variable-fixed-dep-max(0,revenue-variable-fixed-dep)*(0 if a['tax_holiday'] else a['tax']))/tci,'Simple payback (years)':payback(project,0),'Discounted payback (years)':payback(project,d),'Break-even output (units/year)':(fixed+dep)/margin if margin>0 else None,'Equity NPV (OMR)':float(nf.npv(d,equity)),'Annual output':q},rows

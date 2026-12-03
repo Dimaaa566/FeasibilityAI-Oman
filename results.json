@@ -1,0 +1,48 @@
+{
+  "Plastic recycling pellets": {
+    "metrics": {
+      "TCI (OMR)": 3879950.0,
+      "Annual fixed OPEX (OMR)": 420000,
+      "Annual variable OPEX (OMR)": 2049350.0,
+      "Annual revenue (OMR)": 3570000.0,
+      "Annual net profit, year 1 (OMR)": 704253.645,
+      "Unit production cost (OMR/unit)": 311.57029411764705,
+      "MSP, NPV=0 (OMR/unit)": 349.14843719093085,
+      "NPV, project (OMR)": 4358114.903625784,
+      "IRR, project (%)": 24.519217697787866,
+      "ROI, year 1 project (%)": 20.19110104511656,
+      "Simple payback (years)": 4.031526842275,
+      "Discounted payback (years)": 5.426485724227543,
+      "Break-even output (units/year)": 3348.225265511459,
+      "Equity NPV (OMR)": 4672094.442780968,
+      "Annual output": 8500.0
+    },
+    "independent_npv": 4358114.903625784,
+    "difference": 0.0,
+    "checks": "Revenue, TCI, project NPV, MSP root passed",
+    "basis": "Illustrative inputs, not validated industrial data"
+  },
+  "Green ammonia": {
+    "metrics": {
+      "TCI (OMR)": 339245000.0,
+      "Annual fixed OPEX (OMR)": 9300000,
+      "Annual variable OPEX (OMR)": 20916000.0,
+      "Annual revenue (OMR)": 31500000.0,
+      "Annual net profit, year 1 (OMR)": -23320130.0,
+      "Unit production cost (OMR/unit)": 518.6472222222222,
+      "MSP, NPV=0 (OMR/unit)": 822.0556425913314,
+      "NPV, project (OMR)": -326827147.9035886,
+      "IRR, project (%)": -13.41299395360287,
+      "ROI, year 1 project (%)": -4.474126368848473,
+      "Simple payback (years)": null,
+      "Discounted payback (years)": null,
+      "Break-even output (units/year)": 219066.7517006803,
+      "Equity NPV (OMR)": -304416594.2728059,
+      "Annual output": 90000.0
+    },
+    "independent_npv": -326827147.9035886,
+    "difference": 0.0,
+    "checks": "Revenue, TCI, project NPV, MSP root passed",
+    "basis": "Illustrative inputs, not validated industrial data"
+  }
+}
