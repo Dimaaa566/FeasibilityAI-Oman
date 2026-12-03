@@ -1,4 +1,5 @@
 import requests, re, time
+from cache_store import cached
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from html import unescape
@@ -24,7 +25,7 @@ def crossref(q):
  r=requests.get('https://api.crossref.org/works',params={'query.bibliographic':q,'rows':5,'filter':'has-abstract:true'},timeout=15);r.raise_for_status()
  return [{'title':(x.get('title') or [''])[0],'url':x.get('URL',''),'text':unescape(re.sub('<[^>]+>',' ',x.get('abstract',''))),'kind':'Crossref abstract'} for x in r.json()['message']['items']]
 
-def collect(project,extra='',deep=False):
+def _collect(project,extra='',deep=False):
  q=f'{project} {extra}'.strip(); queries=[q]
  if 'industrial zones' in extra.lower():
   queries=['Oman industrial cities free zones special economic zones OPAZ Madayn locations',f'{project} Oman industrial project location renewable resources logistics',f'{project} Oman Duqm Sohar Salalah Sur Khazaen industrial projects', 'Oman Madayn industrial cities Rusayl Nizwa Samail Ibri Buraimi Suhar Sur Raysut Mahas']
@@ -43,3 +44,10 @@ def collect(project,extra='',deep=False):
 
 def context(sources,topics=None):
  return '\n'.join(f"[{s['id']}] {s['title']}: {s['text'][:1800]}" for s in sources if topics is None or s['topic'] in topics)
+
+def collect(project,extra="",deep=False):
+ def run():
+  records,errors=_collect(project,extra,deep)
+  if not records: raise RuntimeError("No search results available; retry later.")
+  return records,errors
+ return cached("research",[project.strip().casefold(),extra.strip().casefold(),deep],run)
