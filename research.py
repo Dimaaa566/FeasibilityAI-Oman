@@ -1,6 +1,6 @@
 import requests, re, time
 from cache_store import cached
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from html import unescape
 
@@ -9,20 +9,20 @@ def web(q):
  errors=[]
  for backend in ('auto','bing','duckduckgo'):
   try:
-   rows=list(DDGS(timeout=15).text(q,max_results=6,backend=backend))
+   rows=list(DDGS(timeout=8).text(q,max_results=6,backend=backend))
    if rows:return [{'title':x.get('title',''),'url':x.get('href',''),'text':x.get('body',''),'kind':'Search excerpt'} for x in rows]
   except Exception as e:errors.append(str(e))
  raise RuntimeError('; '.join(errors) or 'No search results')
 
 def scholarly(q):
- r=requests.get('https://api.openalex.org/works',params={'search':q,'per-page':5,'filter':'is_oa:true'},timeout=15);r.raise_for_status();out=[]
+ r=requests.get('https://api.openalex.org/works',params={'search':q,'per-page':5,'filter':'is_oa:true'},timeout=8);r.raise_for_status();out=[]
  for x in r.json().get('results',[]):
   idx=x.get('abstract_inverted_index') or {}; words=sorted((p,w) for w,ps in idx.items() for p in ps)
   out.append({'title':x.get('display_name',''),'url':x.get('doi') or x.get('id'),'text':' '.join(w for p,w in words),'kind':'Open access abstract'})
  return out
 
 def crossref(q):
- r=requests.get('https://api.crossref.org/works',params={'query.bibliographic':q,'rows':5,'filter':'has-abstract:true'},timeout=15);r.raise_for_status()
+ r=requests.get('https://api.crossref.org/works',params={'query.bibliographic':q,'rows':5,'filter':'has-abstract:true'},timeout=8);r.raise_for_status()
  return [{'title':(x.get('title') or [''])[0],'url':x.get('URL',''),'text':unescape(re.sub('<[^>]+>',' ',x.get('abstract',''))),'kind':'Crossref abstract'} for x in r.json()['message']['items']]
 
 def _collect(project,extra='',deep=False):
@@ -32,14 +32,18 @@ def _collect(project,extra='',deep=False):
  elif 'capacity' in extra.lower():queries=[q,f'{project} commercial plant production capacity tonnes per year Oman',f'{project} annual production capacity techno economic assessment']
  jobs=[(web,x) for x in queries]+[(scholarly,q),(crossref,q)]
  out=[];errors=[];seen=set()
- with ThreadPoolExecutor(max_workers=6) as pool:
+ pool=ThreadPoolExecutor(max_workers=8)
+ if True:
   fs=[pool.submit(fn,x) for fn,x in jobs]
+  done,_=wait(fs,timeout=20)
   for (fn,x),f in zip(jobs,fs):
+   if f not in done: f.cancel();errors.append(fn.__name__+": deadline reached");continue
    try:
     for s in f.result():
      if not s['url'].startswith(('http://','https://')) or not s['text'] or s['url'] in seen:continue
      seen.add(s['url']);out.append(dict(s,id=len(out)+1,topic='question',accessed=datetime.now(timezone.utc).isoformat()))
    except Exception as e:errors.append(f'{fn.__name__}: {e}')
+ pool.shutdown(wait=False,cancel_futures=True)
  return out,errors
 
 def context(sources,topics=None):
@@ -50,4 +54,4 @@ def collect(project,extra="",deep=False):
   records,errors=_collect(project,extra,deep)
   if not records: raise RuntimeError("No search results available; retry later.")
   return records,errors
- return cached("research",[project.strip().casefold(),extra.strip().casefold(),deep],run)
+ return run()

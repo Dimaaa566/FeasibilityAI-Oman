@@ -14,7 +14,7 @@ def matches(name,r):
  return norm(name) in norm(r['title']+' '+r['text'])
 def quote_ok(q,r):
  return isinstance(q,str) and len(q.strip())>=15 and norm(q) in norm(r['text'])
-def search(queries,timeout=45):
+def search(queries,timeout=20):
  pool=ThreadPoolExecutor(max_workers=6); fs=[pool.submit(web,q) for q in queries]; done,_=wait(fs,timeout=timeout); rows=[]; errors=[]
  for q,f in zip(queries,fs):
   if f not in done: f.cancel();errors.append(q+': deadline reached');continue
@@ -68,18 +68,17 @@ def assess(project,capacity,unit,sources):
   if single(n) and r and matches(n,r) and norm(n) not in [norm(a) for a in names]:names.append(n)
  if not names:raise RuntimeError('No individual site names supported by discovery excerpts. Retry live research.')
  names=sorted(names,key=norm)[:5]
- queries=[f'{n} Oman {project} industrial project feedstock electricity water land port environmental permits incentives' for n in names]
+ queries=[q for n in names for q in (f'{n} Oman {project} renewable electricity water feedstock utilities',f'{n} Oman industrial land port logistics incentives environmental permits')]
  rows,errs=search(queries);errors+=errs;targeted=register(rows,sources)
  allrows=discovery+targeted; sites=[]
+ relevant_by_site={n:[r for r in allrows if matches(n,r)][:10] for n in names}
+ try:
+  combined=list({r['id']:r for rs in relevant_by_site.values() for r in rs}.values())
+  batch=ai(f'Assess each individual site {names} for {project} at {capacity} {unit}/year. Criteria {list(WEIGHTS)}. Return object keyed by exact site name, each containing criteria mapping to status supported|constraint|unsuitable|unknown, source_id, verbatim quote, basis. Supported requires project-specific evidence, not generic existence. Unknown if insufficient. Never infer permits or utility capacity.',combined)
+ except Exception as e:errors.append(str(e));batch={}
  for n in names:
-  relevant=[r for r in allrows if matches(n,r)][:12]
-  try:
-   a=ai(f'Assess ONLY {n} for {project} at {capacity} {unit}/year. Criteria: {list(WEIGHTS)}. Return {{"criteria":{{"criterion":{{"status":"supported|constraint|unsuitable|unknown","source_id":1,"quote":"verbatim excerpt","basis":"specific relevance and limitations"}}}}}}. Supported means explicit evidence relevant to this project and scale, not generic existence of utilities or an industrial estate. Constraint means documented limitation. Unsuitable means explicit incompatibility. Unknown if insufficient evidence. Do not infer permits, available capacity or tariffs.',relevant)
-   site=evaluate(n,a,relevant)
-  except Exception as e:
-   errors.append(n+': '+str(e));site=evaluate(n,{},relevant)
-  if relevant:
-   site['quote']=relevant[0]['text'];site['source_ids']=[relevant[0]['id']]
+  relevant=relevant_by_site[n];site=evaluate(n,batch.get(n,{}) if isinstance(batch.get(n),dict) else {},relevant)
+  if relevant:site['quote']=relevant[0]['text'];site['source_ids']=[relevant[0]['id']]
   sites.append(site)
  sites.sort(key=lambda x:(-x['eligible'],-x['lower'],-x['coverage'],norm(x['name'])))
  return {'sites':sites,'errors':errors}

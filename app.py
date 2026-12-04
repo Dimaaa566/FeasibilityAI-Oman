@@ -8,7 +8,7 @@ st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
 S=st.session_state
 steps=['Project definition','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Sensitivity & risk','Final decision']
 root=Path(__file__).parent
-cases=json.loads((root/'data/cases.json').read_text())
+cases=json.loads((root/'data/cases.json' if (root/'data/cases.json').exists() else root/'cases.json').read_text())
 units={'capacity':'units/year','utilization':'fraction','hours':'hours/year','years':'years','equipment':'OMR','installation':'OMR','construction':'OMR','infrastructure':'OMR','working_capital':'OMR','contingency':'fraction','import_share':'fraction','raw':'OMR/unit','logistics':'OMR/unit','other':'OMR/unit','energy':'kWh/unit','tariff':'OMR/kWh','water':'m3/unit','water_price':'OMR/m3','gas':'m3/unit','gas_price':'OMR/m3','labor':'OMR/year','maintenance':'OMR/year','land':'OMR/year','overhead':'OMR/year','price':'OMR/unit','byproduct':'OMR/unit','customs':'fraction','vat':'fraction','vat_recovery':'fraction','tax':'fraction','tax_holiday':'years','debt_share':'fraction','interest':'fraction','loan_years':'years','discount':'fraction'}
 sitekeys=['land','tariff','water_price','gas_price','infrastructure','tax','tax_holiday','customs','logistics']
 for k,v in {'step':0,'sources':[],'a':{},'basis':{},'project':'','unit':'tonne','capacity':None,'site':None,'route':None,'done':{}}.items():
@@ -18,13 +18,13 @@ def go(i): S.step=i;st.rerun()
 def research(query=''):
  with st.spinner('Searching live public and academic sources…'):
   records,errors=collect(S.project,extra=query)
-  known={r['url']:r for r in S.sources}
+  known={(r['url'],r['text']):r for r in S.sources}
   for r in records:
-   if r['url'] not in known:
-    r['id']=len(S.sources)+1;S.sources.append(r);known[r['url']]=r
+   if (r['url'],r['text']) not in known:
+    r['id']=len(S.sources)+1;S.sources.append(r);known[(r['url'],r['text'])]=r
    else:
-    r['id']=known[r['url']]['id']
-    known[r['url']].update(r)
+    r['id']=known[(r['url'],r['text'])]['id']
+    known[(r['url'],r['text'])].update(r)
   S['search_errors']=errors
   if errors:st.caption('Partial research coverage; see diagnostics.')
  return records
@@ -64,9 +64,18 @@ def extract(keys,records=None):
  return out
 
 def run_once(key,fn):
+ def build():
+  result=fn()
+  if key=='engineering' and not any(evidence(r) for r in result.get('routes',[]) if isinstance(r,dict)):raise RuntimeError('No supported process route; retry.')
+  if key=='investment' and any(k not in result for k in units):
+   S['investment_draft']=result
+   raise RuntimeError('Partial investment evidence; review missing inputs or retry.')
+  if key=='locations_v34' and not any(x.get('coverage',0) for x in result.get('sites',[])):raise RuntimeError('No location evidence; retry.')
+  return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
+  if key=='investment' and S.get('investment_draft'):return S['investment_draft']
   try:
-   S.done[key]=cached('stage',[key,S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,S.get('case'),S.a],lambda: {'result':fn(),'sources':S.sources})
+   S.done[key]=cached('stage',[key,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a],build)
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
   except Exception as e:st.error('Research/AI request failed: '+str(e))
  return S.done.get(key)
@@ -74,6 +83,7 @@ def metrics(a):
  try:return calculate(a)
  except Exception:return None,[]
 def verdict(m):
+ if S.get('case') in cases:return 'ILLUSTRATIVE CASE — NOT MARKET VALIDATED','warning'
  if not m:return 'INSUFFICIENT DATA','warning'
  n=m['NPV, project (OMR)'];r=m['IRR, project (%)'];d=100*S.a['discount']
  if r is None:return 'REQUIRES REVIEW','warning'
@@ -84,8 +94,8 @@ def show(m):
  label,color=verdict(m);getattr(st,color)(label)
  if m:st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
- S.done={};S.a={};S.basis={};S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V3')
+ S.done={};S.a={};S.basis={};S.pop('investment_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None)
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V4 controlled assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -103,8 +113,15 @@ if S.step==0:
  if S.get('apply_capacity') is not None: S['capacity_input']=S.pop('apply_capacity')
  c=st.number_input('Target annual production capacity',min_value=0.,value=float(S.capacity or 0),key='capacity_input');st.caption('Annual nameplate output in '+u+'/year. Zero means not selected.')
  if st.button('Suggest suitable capacity using AI',disabled=not p.strip()):
-  S.project=p;S.unit=u;rr=research('commercial plant annual production capacity '+u)
-  try:S.done['capacity_suggestion']=ask(f'Find published annual capacity benchmarks for {p} in {u}/year. Return options array containing exactly ONE recommended published benchmark with value, quote, source_ids, basis. Basis must justify scale using numerical international comparisons, Oman demand/export evidence where available, resource constraints and uncertainty. Cite source IDs inline. No invented values.',rr)
+  S.project=p;S.unit=u
+  def capacity_snapshot():
+   rr=research('commercial plant annual production capacity '+u)
+   result=ask(f'Find published annual capacity benchmarks for {p} in {u}/year. Return options array containing exactly ONE recommended benchmark with value, quote, source_ids, basis. Prefer comparable operating scale, not the largest announced expansion. Explain limitations; no unsupported Oman demand or export figures.',rr)
+   valid=[x for x in result.get('options',[]) if number(x,'capacity') and evidence(x)]
+   if not valid:raise RuntimeError('No supported capacity benchmark; retry live research.')
+   return {'result':{'options':valid[:1]},'sources':list(S.sources)}
+  try:
+   saved=cached('capacity_snapshot',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
   except Exception as e:st.error(str(e))
  options=[]
  for item in S.done.get('capacity_suggestion',{}).get('options',[]):
@@ -117,7 +134,7 @@ if S.step==0:
   S['apply_capacity']=float(chosen);st.rerun()
  if 'capacity_suggestion' in S.done and not options:st.warning('No matching capacity benchmark found. Retry or enter your target capacity.')
  if st.button('Start assessment',type='primary',disabled=not p.strip() or not (c or mode in cases)):
-  saved_sources=list(S.sources);reset_downstream();S.sources=saved_sources;S.project=p;S.unit=u;S.capacity=c or cases[mode]['capacity'];S.case=mode;go(1)
+  saved_sources=list(S.sources);reset_downstream();S.sources=saved_sources;S.project=p;S.unit=u;S.capacity=c or cases[mode]['capacity'];S.case=mode;go(3 if mode in cases else 1)
 elif S.step==1:
  from location_screen import assess, WEIGHTS
  import time
@@ -161,9 +178,12 @@ elif S.step==1:
  else:st.warning('No supported individual location assessment yet. Retry research.')
 elif S.step==2:
  def engineering():
-  rr=research(f'{S.site} commercial process technology equipment process flow safety')
-  return ask(f'For {S.project}, compare documented technologies for every major production stage, including alternative equipment technologies and maturity, efficiency, cost and resource needs. Distinguish greenfield from retrofit. Provide integrated alternative configurations with stage-specific technology choices in their names. Return routes array with name, basis, quote, source_ids, equipment list, limitations; risks array with hazard, mitigation, quote, source_ids.',rr)
+  rr=research('greenfield commercial manufacturing process technology alternatives equipment efficiency technical review')
+  return ask(f'For {S.project}, compare documented technologies for every major production stage, including alternative equipment technologies and maturity, efficiency, cost and resource needs. Never use an existing named project or retrofit as the sole route for a new plant. Include stages array with stage, alternatives, comparison, recommendation and source_ids. Distinguish greenfield from retrofit. Provide integrated alternative configurations with stage-specific technology choices in their names. Return routes array with name, basis, quote, source_ids, equipment list, limitations; risks array with hazard, mitigation, quote, source_ids.',rr)
  result=run_once('engineering',engineering) or {};routes=[r for r in result.get('routes',[]) if r.get('name') and evidence(r)]
+ for stage in result.get('stages',[]):
+  if isinstance(stage,dict):
+   st.subheader(str(stage.get('stage','Process stage')));st.write(stage.get('alternatives',[]));st.write(stage.get('comparison',''));st.write(stage.get('recommendation',''));links(refs(stage))
  for r in routes:st.subheader(r['name']);st.write(r.get('basis'),r.get('limitations'));links(evidence(r))
  if routes:
   r=routes[st.selectbox('Approve process route',range(len(routes)),format_func=lambda i:routes[i]['name'])];items=r.get('equipment',[])
@@ -172,7 +192,7 @@ elif S.step==2:
    if S.route!=r['name']:S.done.pop('investment',None);S.a={};S.basis={}
    S.route=r['name'];go(3)
  else:st.warning('No documented route found.');
- if st.button('Retry engineering research'):st.rerun()
+ if st.button('Retry engineering research'):S.done.pop('engineering',None);st.rerun()
 elif S.step==3:
  def investment():
   out={'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':[]}}
@@ -181,10 +201,31 @@ elif S.step==3:
     if k!='capacity':out[k]={'value':v,'status':'Illustrative case only','basis':'Test fixture, not market evidence','links':[]}
    return out
   for query,keys in [('plant capital cost equipment installation construction working capital capacity utilization lifetime',list(units)[1:11]),('operating costs electricity water gas feedstock labor maintenance land tariffs',list(units)[11:24]),('selling price revenue Oman tax customs VAT financing discount rate',list(units)[24:])]:
-   rr=research(f'{S.site} {S.route} {query}');out.update(extract(keys,rr))
+   rr=research(f'{S.site} {query}');out.update(extract(keys,rr))
+   remaining=[k for k in keys if k not in out]
+   if remaining:
+    from estimation import derive
+    try:
+     derived=ask(f'For {S.project}, capacity {S.capacity} {S.unit}/year, route {S.route}, derive { {k:units[k] for k in remaining} }. Each key maps to operation direct|percent|product|ratio|sum, inputs array of value, exact quote, source_id, and basis explaining units and applicability. Every operand must appear numerically in its cited quote. No invented values. Omit unsupported items.',rr)
+     for k in remaining:
+      item=derive(derived.get(k),rr,units[k])
+      if item and number(item,k) is not None:out[k]=item
+    except Exception as e:st.warning('Derived estimates unavailable: '+str(e))
+  if len(out)==1:raise RuntimeError('No investment evidence validated; retry or use an explicitly illustrative case.')
   return out
- proposed=run_once('investment',investment) or {};st.caption('Review matched excerpts and units. Percentage conversions are supported; missing costs are not zero.')
+ proposed=run_once('investment',investment) or S.get('investment_draft') or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':[]}};st.caption('Review matched excerpts and units. Percentage conversions are supported; missing costs are not zero.')
  table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence'),'Basis':proposed.get(k,{}).get('basis',''),'Reference':'; '.join(proposed.get(k,{}).get('links',[]))} for k,u in units.items()];st.dataframe(pd.DataFrame(table),hide_index=True)
+ missing=[k for k in units if k not in proposed]
+ if missing:
+  st.info('Optional preliminary scenario assumptions: explicitly approve each value. These are not researched facts. Leave unknown values blank.')
+  with st.expander('Enter scenario assumptions (optional)'):
+   for k in missing:
+    val=st.text_input(f'{k} ({units[k]})',key='assumption_'+k)
+    if val.strip():
+     try:
+      v=float(val)
+      if number({'value':v},k) is not None:proposed[k]={'value':v,'status':'User scenario assumption','basis':'Explicitly entered; not verified','links':[]}
+     except ValueError:pass
  missing=[k for k in units if k not in proposed];st.write('Missing evidence:',', '.join(missing) or 'None')
  if missing and st.button('Search missing parameters again'):
   try:
@@ -193,7 +234,10 @@ elif S.step==3:
    S.done['investment']=proposed;st.rerun()
   except Exception as e:st.error(str(e))
  if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing)):
-  S.a={k:v['value'] for k,v in proposed.items()};S.basis=proposed;go(4)
+  try:
+   approved=cached('stage',['approved_investment',S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,proposed],lambda:proposed)
+   S.a={k:v['value'] for k,v in approved.items()};S.basis=approved;go(4)
+  except Exception as e:st.error(str(e))
 elif S.step==4:
  m,rows=metrics(S.a);show(m)
  if m:st.line_chart(pd.DataFrame(rows).set_index('year')[['project_cash','equity_cash','cumulative']])
@@ -226,7 +270,7 @@ else:
  rec=run_once('recommendations',recommendations) or {};actions=[r for r in rec.get('actions',[]) if evidence(r)]
  for r in actions:st.subheader(r.get('action','Recommendation'));st.write(r.get('basis'));st.caption(r.get('quote'));links(evidence(r))
  if not actions:st.info('No source-supported improvement actions retrieved yet.')
- if m and st.button('Research and recalculate alternative locations'):
+ if m and S.get('case') not in cases and st.button('Research and recalculate alternative locations'):
   alternatives=[]
   for site in dict.fromkeys(r['name'] for r in S.done.get('locations',{}).get('sites',[]) if r.get('name') and evidence(r)):
    if site==S.site:continue
