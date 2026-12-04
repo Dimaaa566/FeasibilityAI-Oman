@@ -1,25 +1,42 @@
-"""Bounded arithmetic for traceable preliminary estimates. No executable AI formulas."""
-import math,re
+"""Traceable arithmetic over explicitly cited numerical evidence; no invented factors."""
+import math
+import re
+
+
+def _validated_inputs(inputs, records):
+    if not isinstance(inputs, list) or not 1 <= len(inputs) <= 5: return None
+    values, links, quotes = [], [], []
+    for item in inputs:
+        if not isinstance(item, dict): return None
+        value, quote = item.get('value'), item.get('quote', '')
+        record = next((r for r in records if str(r.get('id')) == str(item.get('source_id'))), None)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0: return None
+        if not record or not isinstance(quote, str) or len(quote.strip()) < 12: return None
+        if ' '.join(quote.casefold().split()) not in ' '.join(record.get('text', '').casefold().split()): return None
+        numbers = [float(token.replace(',', '')) for token in re.findall(r'(?<!\w)\d[\d,]*(?:\.\d+)?', quote)]
+        if not any(math.isclose(value, number, rel_tol=1e-9) for number in numbers): return None
+        values.append(float(value)); links.append(record.get('url')); quotes.append(quote)
+    return values, links, quotes
+
 
 def derive(item, records, unit):
-    if not isinstance(item,dict): return None
-    inputs=item.get('inputs',[]); op=item.get('operation','direct')
-    if not isinstance(inputs,list) or not 1<=len(inputs)<=5:return None
-    vals=[]; urls=[]; quotes=[]
-    for x in inputs:
-        if not isinstance(x,dict):return None
-        v=x.get('value'); q=x.get('quote',''); r=next((r for r in records if str(r['id'])==str(x.get('source_id'))),None)
-        if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<0 or not r or not isinstance(q,str) or len(q)<12 or ' '.join(q.casefold().split()) not in ' '.join(r['text'].casefold().split()):return None
-        tokens=[float(t.replace(',','')) for t in re.findall(r'\d[\d,]*(?:\.\d+)?',q)]
-        if not any(math.isclose(v,t,rel_tol=1e-9) for t in tokens):return None
-        vals.append(v);urls.append(r['url']);quotes.append(q)
+    """Allowed operations use only cited numbers; percent requires an explicit base and rate."""
+    if not isinstance(item, dict): return None
+    operation = str(item.get('operation', 'direct')).casefold()
+    validated = _validated_inputs(item.get('inputs'), records)
+    if not validated: return None
+    values, links, quotes = validated
     try:
-        if op=='direct' and len(vals)==1:v=vals[0]
-        elif op=='percent' and len(vals)==1:v=vals[0]/100
-        elif op=='product':v=math.prod(vals)
-        elif op=='ratio' and len(vals)==2:v=vals[0]/vals[1]
-        elif op=='sum':v=sum(vals)
-        else:return None
-    except (ValueError,ZeroDivisionError,OverflowError):return None
-    if not math.isfinite(v):return None
-    return {'value':v,'status':'Source-derived estimate — review units and scope','basis':f'{op} {vals}; {item.get("basis", "")}; target unit {unit}','links':list(dict.fromkeys(urls)),'quote':' | '.join(quotes)}
+        if operation == 'direct' and len(values) == 1: result = values[0]
+        elif operation == 'percent' and len(values) == 2: result = values[0] * values[1] / 100
+        elif operation == 'product' and 2 <= len(values) <= 5: result = math.prod(values)
+        elif operation == 'ratio' and len(values) == 2 and values[1] != 0: result = values[0] / values[1]
+        elif operation == 'sum' and len(values) >= 2: result = sum(values)
+        else: return None
+    except (ValueError, ZeroDivisionError, OverflowError): return None
+    if not math.isfinite(result): return None
+    basis = str(item.get('basis', '')).strip()
+    return {'value': result, 'status': 'Source-derived arithmetic estimate — verify units and scope',
+            'basis': f'{operation}({values}); {basis}; target unit {unit}',
+            'links': list(dict.fromkeys(x for x in links if x)),
+            'quote': ' | '.join(quotes), 'source_ids': [x.get('source_id') for x in item['inputs']]}
