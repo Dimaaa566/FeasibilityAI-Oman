@@ -32,3 +32,20 @@ def test_weights():assert sum(WEIGHTS.values())==100
 
 def test_estimate():
  r=source(); x={'operation':'product','inputs':[{'value':50,'source_id':1,'quote':r['text']},{'value':50,'source_id':1,'quote':r['text']}]};assert derive(x,[r],'fixture')['value']==2500;x['inputs'][0]['value']=99;assert derive(x,[r],'fixture') is None
+
+def test_location_list_response():
+ from location_screen import normalize_assessment
+ r=source(); payload={'sites':[{'name':'Example Free Zone','criteria':[{'criterion':'Energy','status':'supported','source_ids':[1],'quote':r['text']}]}]}
+ x=evaluate('Example Free Zone',normalize_assessment(payload,'Example Free Zone'),[r]);assert x['coverage']==20
+
+def test_location_mapping_response():
+ from location_screen import normalize_assessment
+ assert normalize_assessment({'sites':{'Example Free Zone':{'criteria':{}}}},'Example Free Zone')=={'criteria':{}}
+
+def test_location_mocked_research(monkeypatch):
+ import location_screen as ls
+ r=source(); monkeypatch.setattr(ls,'search',lambda *a,**k:([r],[]))
+ def ai(prompt,rows):
+  if 'Identify' in prompt:return {'sites':[{'name':'Example Free Zone','source_id':1}]}
+  return {'sites':[{'name':'Example Free Zone','criteria':{'Energy':{'status':'supported','source_id':1,'quote':r['text']}}}]}
+ monkeypatch.setattr(ls,'ai',ai); result=ls.assess('Example plant',100,'tonne',[]);assert result['sites'][0]['coverage']==20

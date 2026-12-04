@@ -8,7 +8,8 @@ st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
 S=st.session_state
 steps=['Project definition','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Sensitivity & risk','Final decision']
 root=Path(__file__).parent
-cases=json.loads((root/'data/cases.json' if (root/'data/cases.json').exists() else root/'cases.json').read_text())
+casefile=root/'data/cases.json' if (root/'data/cases.json').exists() else root/'cases.json'
+cases=json.loads(casefile.read_text()) if casefile.exists() else {}
 units={'capacity':'units/year','utilization':'fraction','hours':'hours/year','years':'years','equipment':'OMR','installation':'OMR','construction':'OMR','infrastructure':'OMR','working_capital':'OMR','contingency':'fraction','import_share':'fraction','raw':'OMR/unit','logistics':'OMR/unit','other':'OMR/unit','energy':'kWh/unit','tariff':'OMR/kWh','water':'m3/unit','water_price':'OMR/m3','gas':'m3/unit','gas_price':'OMR/m3','labor':'OMR/year','maintenance':'OMR/year','land':'OMR/year','overhead':'OMR/year','price':'OMR/unit','byproduct':'OMR/unit','customs':'fraction','vat':'fraction','vat_recovery':'fraction','tax':'fraction','tax_holiday':'years','debt_share':'fraction','interest':'fraction','loan_years':'years','discount':'fraction'}
 sitekeys=['land','tariff','water_price','gas_price','infrastructure','tax','tax_holiday','customs','logistics']
 for k,v in {'step':0,'sources':[],'a':{},'basis':{},'project':'','unit':'tonne','capacity':None,'site':None,'route':None,'done':{}}.items():
@@ -70,7 +71,7 @@ def run_once(key,fn):
   if key=='investment' and any(k not in result for k in units):
    S['investment_draft']=result
    raise RuntimeError('Partial investment evidence; review missing inputs or retry.')
-  if key=='locations_v41' and not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
+  if key=='locations_v43' and not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
   return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
   if key=='investment' and S.get('investment_draft'):return S['investment_draft']
@@ -95,7 +96,7 @@ def show(m):
  if m:st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('investment_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V4.2 regression-tested assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V4.3 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -145,15 +146,15 @@ elif S.step==1:
    S['location_diagnostics']=result.get('errors',[])
    if not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
    return result
- if st.button('Retry location research',disabled=bool(S.done.get('locations_v41',{}).get('sites')) and any(x['eligible'] for x in S.done.get('locations_v41',{}).get('sites',[]))):
-  S.done.pop('locations_v41',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
+ if st.button('Retry location research',disabled=bool(S.done.get('locations_v43',{}).get('sites')) and any(x['eligible'] for x in S.done.get('locations_v43',{}).get('sites',[]))):
+  S.done.pop('locations_v43',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
  if S.get('location_retry'):
   S.pop('location_retry',None)
-  try:S.done['locations_v41']=locations()
+  try:S.done['locations_v43']=locations()
   except Exception as e:st.error(str(e))
- result=S.done.get('locations_v41')
+ result=S.done.get('locations_v43')
  if result is None and not S.get('location_attempted'):
-  S['location_attempted']=True;result=run_once('locations_v41',locations)
+  S['location_attempted']=True;result=run_once('locations_v43',locations)
  result=result or {};sites=result.get('sites',[]);S.done['locations']={'sites':sites}
  if sites:
   st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
@@ -241,7 +242,7 @@ elif S.step==3:
  if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing)):
   try:
    approved=cached('stage',['approved_investment',S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,proposed],lambda:proposed)
-   S.a={k:v['value'] for k,v in approved.items()};S.basis=approved;go(4)
+   candidate={k:v['value'] for k,v in approved.items()};calculate(candidate);S.a=candidate;S.basis=approved;go(4)
   except Exception as e:st.error(str(e))
 elif S.step==4:
  m,rows=metrics(S.a);show(m)
@@ -266,7 +267,7 @@ elif S.step==5:
   st.dataframe(pd.DataFrame(sens));S.done['scenarios']=sc;S.done['sensitivity']=sens
  for r in S.done.get('engineering',{}).get('risks',[]):
   if evidence(r):st.write(r.get('hazard'),r.get('mitigation'));links(evidence(r))
- if st.button('Continue to final decision',type='primary'):go(6)
+ if st.button('Continue to final decision',type='primary',disabled=not m):go(6)
 else:
  m,rows=metrics(S.a);show(m)
  def recommendations():
@@ -277,7 +278,7 @@ else:
  if not actions:st.info('No source-supported improvement actions retrieved yet.')
  if m and S.get('case') not in cases and st.button('Research and recalculate alternative locations'):
   alternatives=[]
-  for site in dict.fromkeys(r['name'] for r in S.done.get('locations',{}).get('sites',[]) if r.get('name') and evidence(r)):
+  for site in dict.fromkeys(r['name'] for r in S.done.get('locations',{}).get('sites',[]) if r.get('name') and r.get('candidate_sources')):
    if site==S.site:continue
    rr=research(f'{site} industrial land electricity water gas tariff infrastructure tax customs logistics costs')
    old=S.site;S.site=site
@@ -290,7 +291,7 @@ else:
    else:alternatives.append({'site':site,'missing':[k for k in sitekeys if k not in vals],'evidence':vals})
   S.done['alternatives']=alternatives
  for r in S.done.get('alternatives',[]):st.write(r)
- report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'assumptions':S.basis,'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'alternatives':S.done.get('alternatives'),'sources':S.sources,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; web search and OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'alternatives':S.done.get('alternatives'),'sources':S.sources,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; web search and OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report','<html><meta charset=utf-8><h1>FeasibilityAI | Oman</h1>'+''.join('<h2>'+html.escape(k)+'</h2><pre style="white-space:pre-wrap">'+html.escape(json.dumps(v,indent=2))+'</pre>' for k,v in report.items())+'</html>','report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)
