@@ -7,13 +7,13 @@ from cloud_ai import _complete
 
 WEIGHTS={'Feedstock':20,'Energy':20,'Water':15,'Infrastructure':10,'Logistics':15,'Land':10,'Incentives':5,'Environment and safety':5}
 def norm(s):
- return ' '.join(unicodedata.normalize('NFKC',str(s)).casefold().split())
+ return ' '.join(re.findall(r'\w+',unicodedata.normalize('NFKC',str(s)).casefold()))
 def single(name):
  return isinstance(name,str) and 3<=len(name)<=90 and not re.search(r'[,;()/]|\b(?:cities|locations|zones|estates|e\.g\.|various|multiple|all oman)\b',name,re.I)
 def matches(name,r):
- return norm(name) in norm(r['title']+' '+r['text'])
+ return bool(norm(name)) and (' '+norm(name)+' ') in (' '+norm(r['title']+' '+r['text'])+' ')
 def quote_ok(q,r):
- return isinstance(q,str) and len(q.strip())>=15 and norm(q) in norm(r['text'])
+ return isinstance(q,str) and len(q.strip())>=15 and bool(norm(q)) and (' '+norm(q)+' ') in (' '+norm(r['text'])+' ')
 def search(queries,timeout=20):
  pool=ThreadPoolExecutor(max_workers=6); fs=[pool.submit(web,q) for q in queries]; done,_=wait(fs,timeout=timeout); rows=[]; errors=[]
  for q,f in zip(queries,fs):
@@ -48,10 +48,14 @@ def evaluate(name,assessment,rows):
   item=assessment.get('criteria',{}).get(k,{})
   if not isinstance(item,dict):item={}
   r=byid.get(str(item.get('source_id'))); status=item.get('status');q=item.get('quote','')
-  if status not in ('supported','constraint','unsuitable') or not r or not quote_ok(q,r):status='unknown';r=None;q=''
+  reason=''
+  if status not in ('supported','constraint','unsuitable'):reason='AI did not establish criterion'
+  elif not r:reason='Source ID absent or site name not present in cited source'
+  elif not quote_ok(q,r):reason='Quoted text not found in source excerpt'
+  if reason:status='unknown';r=None;q=''
   score={'supported':10,'constraint':5,'unsuitable':0}.get(status)
   if score is not None:total+=w*score/100;coverage+=w
-  criteria[k]={'status':status,'score':score,'quote':q,'source_ids':[r['id']] if r else [],'basis':str(item.get('basis','')) if r else 'No matching site-specific evidence'}
+  criteria[k]={'status':status,'score':score,'quote':q,'source_ids':[r['id']] if r else [],'basis':str(item.get('basis','')) if r else reason or 'No matching site-specific evidence'}
  critical=('Feedstock','Energy','Water','Environment and safety')
  eligible=coverage>=75 and all(criteria[k]['status']=='supported' for k in critical) and not any(x['status']=='unsuitable' for x in criteria.values())
  return {'name':name,'criteria':criteria,'lower':round(total,2),'upper':round(total+(100-coverage)/10,2),'coverage':coverage,'eligible':eligible,'basis': 'Preliminary evidence screening; utility capacity, permits and commercial terms require independent confirmation.'}
@@ -59,18 +63,27 @@ def evaluate(name,assessment,rows):
 def assess(project,capacity,unit,sources):
  rows,errors=search([f'{project} Oman industrial plant project location capacity',f'{project} Oman industrial port free zone feedstock electricity water', 'Oman official industrial estates special economic zones free zones individual sites'])
  discovery=register(rows,sources)
+ discovery=list({r['id']:r for r in list(sources)+discovery if r.get('text')}.values())
+ discovery=sorted(discovery,key=lambda r:(not bool(re.search(r"industrial|free zone|economic zone|port|duqm|sohar|salalah",r['title'],re.I)),r['id']))[:40]
  if not discovery:raise RuntimeError('No location discovery evidence. Retry live research.')
- result=ai(f'Identify up to five individual named Oman industrial sites relevant to {project}, {capacity} {unit}/year. Prioritize documented comparable projects. Do not return an operator, group, list of cities or office park. Return {{"sites":[{{"name":"exact individual site name appearing in excerpt","source_id":1}}]}}.',discovery)
+ try:result=ai(f'Identify up to five individual named Oman industrial sites relevant to {project}, {capacity} {unit}/year. Prioritize documented comparable projects. Do not return an operator, group, list of cities or office park. Return {{"sites":[{{"name":"exact individual site name appearing in excerpt","source_id":1}}]}}.',discovery)
+ except Exception as e:errors.append('Discovery AI: '+str(e));result={}
  names=[]
  for x in result.get('sites',[]):
   if not isinstance(x,dict):continue
   n=x.get('name');r=next((r for r in discovery if str(r['id'])==str(x.get('source_id'))),None)
   if single(n) and r and matches(n,r) and norm(n) not in [norm(a) for a in names]:names.append(n)
- if not names:raise RuntimeError('No individual site names supported by discovery excerpts. Retry live research.')
+ # Extract explicitly named zones from titles/excerpts if AI discovery fails.
+ if not names:
+  pattern=r'\b(?:Special Economic Zone at [A-Z][a-z]+|[A-Z][a-z]+(?: [A-Z][a-z]+)? (?:Free Zone|Industrial City|Industrial Estate))\b'
+  for r in discovery:
+   for n in re.findall(pattern,r['title']+' '+r['text']):
+    if single(n) and norm(n) not in [norm(a) for a in names]:names.append(n)
+ if not names:return {'sites':[],'errors':errors+['No individually named site found in retrieved excerpts.']}
  names=sorted(names,key=norm)[:5]
  queries=[q for n in names for q in (f'{n} Oman {project} renewable electricity water feedstock utilities',f'{n} Oman industrial land port logistics incentives environmental permits')]
  rows,errs=search(queries);errors+=errs;targeted=register(rows,sources)
- allrows=discovery+targeted; sites=[]
+ allrows=list({r['id']:r for r in targeted+discovery}.values()); sites=[]
  relevant_by_site={n:[r for r in allrows if matches(n,r)][:10] for n in names}
  try:
   combined=list({r['id']:r for rs in relevant_by_site.values() for r in rs}.values())
@@ -78,7 +91,7 @@ def assess(project,capacity,unit,sources):
  except Exception as e:errors.append(str(e));batch={}
  for n in names:
   relevant=relevant_by_site[n];site=evaluate(n,batch.get(n,{}) if isinstance(batch.get(n),dict) else {},relevant)
-  if relevant:site['quote']=relevant[0]['text'];site['source_ids']=[relevant[0]['id']]
+  if relevant:site['quote']=relevant[0]['text'];site['source_ids']=[relevant[0]['id']];site['candidate_sources']=[r['id'] for r in relevant[:5]]
   sites.append(site)
  sites.sort(key=lambda x:(-x['eligible'],-x['lower'],-x['coverage'],norm(x['name'])))
  return {'sites':sites,'errors':errors}

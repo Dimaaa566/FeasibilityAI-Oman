@@ -70,7 +70,7 @@ def run_once(key,fn):
   if key=='investment' and any(k not in result for k in units):
    S['investment_draft']=result
    raise RuntimeError('Partial investment evidence; review missing inputs or retry.')
-  if key=='locations_v34' and not any(x.get('coverage',0) for x in result.get('sites',[])):raise RuntimeError('No location evidence; retry.')
+  if key=='locations_v41' and not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
   return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
   if key=='investment' and S.get('investment_draft'):return S['investment_draft']
@@ -95,7 +95,7 @@ def show(m):
  if m:st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('investment_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V4 controlled assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V4.1 controlled assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -142,17 +142,18 @@ elif S.step==1:
   with st.spinner('Discovering individual sites and checking project-specific resources…'):
    start=time.monotonic();result=assess(S.project,S.capacity,S.unit,S.sources)
    result['seconds']=round(time.monotonic()-start,1)
-   if not any(x['coverage'] for x in result['sites']):raise RuntimeError('No site-specific suitability evidence validated. Retry live research.')
+   S['location_diagnostics']=result.get('errors',[])
+   if not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
    return result
- if st.button('Retry location research',disabled=bool(S.done.get('locations_v34',{}).get('sites')) and any(x['eligible'] for x in S.done.get('locations_v34',{}).get('sites',[]))):
-  S.done.pop('locations_v34',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
+ if st.button('Retry location research',disabled=bool(S.done.get('locations_v41',{}).get('sites')) and any(x['eligible'] for x in S.done.get('locations_v41',{}).get('sites',[]))):
+  S.done.pop('locations_v41',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
  if S.get('location_retry'):
   S.pop('location_retry',None)
-  try:S.done['locations_v34']=locations()
+  try:S.done['locations_v41']=locations()
   except Exception as e:st.error(str(e))
- result=S.done.get('locations_v34')
+ result=S.done.get('locations_v41')
  if result is None and not S.get('location_attempted'):
-  S['location_attempted']=True;result=run_once('locations_v34',locations)
+  S['location_attempted']=True;result=run_once('locations_v41',locations)
  result=result or {};sites=result.get('sites',[]);S.done['locations']={'sites':sites}
  if sites:
   st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
@@ -160,6 +161,7 @@ elif S.step==1:
   st.caption('Weights: '+', '.join(f'{k} {v}%' for k,v in WEIGHTS.items())+'. Unknown criteria remain blank; score interval allows 0–10 for unknowns. Supported=10, constraint=5, unsuitable=0.')
   for x in sites:
    with st.expander(x['name']+' — evidence and limitations'):
+    st.caption('Candidate discovery sources — not proof of suitability');links(refs({'source_ids':x.get('candidate_sources',[])}))
     for k,v in x['criteria'].items():
      st.write(k+': '+v['status']+' — '+v['basis']);st.caption(v['quote']);links(refs(v))
   eligible=[x for x in sites if x['eligible']]
@@ -172,7 +174,7 @@ elif S.step==1:
   if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
    if S.site!=site:
     for k in ['engineering','investment','recommendations','alternatives']:S.done.pop(k,None)
-    S.a={};S.basis={};S.route=None
+    S.a={};S.basis={};S.route=None;S.pop('investment_draft',None)
    S.site=site;go(2)
   for err in result.get('errors',[]):st.caption(err)
  else:st.warning('No supported individual location assessment yet. Retry research.')
@@ -189,7 +191,7 @@ elif S.step==2:
   r=routes[st.selectbox('Approve process route',range(len(routes)),format_func=lambda i:routes[i]['name'])];items=r.get('equipment',[])
   st.graphviz_chart('digraph { rankdir=LR; '+''.join(f'n{i} [shape=box,label={json.dumps(str(x))}];' for i,x in enumerate(items))+''.join(f'n{i}->n{i+1};' for i in range(len(items)-1))+'}');st.caption('Conceptual AI equipment sequence; individual equipment not independently verified.')
   if st.button('Approve route & continue',type='primary'):
-   if S.route!=r['name']:S.done.pop('investment',None);S.a={};S.basis={}
+   if S.route!=r['name']:S.done.pop('investment',None);S.pop('investment_draft',None);S.a={};S.basis={}
    S.route=r['name'];go(3)
  else:st.warning('No documented route found.');
  if st.button('Retry engineering research'):S.done.pop('engineering',None);st.rerun()
@@ -201,7 +203,10 @@ elif S.step==3:
     if k!='capacity':out[k]={'value':v,'status':'Illustrative case only','basis':'Test fixture, not market evidence','links':[]}
    return out
   for query,keys in [('plant capital cost equipment installation construction working capital capacity utilization lifetime',list(units)[1:11]),('operating costs electricity water gas feedstock labor maintenance land tariffs',list(units)[11:24]),('selling price revenue Oman tax customs VAT financing discount rate',list(units)[24:])]:
-   rr=research(f'{S.site} {query}');out.update(extract(keys,rr))
+   try:rr=research(f'{S.site} {query}')
+   except Exception as e:st.warning(str(e));continue
+   try:out.update(extract(keys,rr))
+   except Exception as e:st.warning('Direct extraction: '+str(e))
    remaining=[k for k in keys if k not in out]
    if remaining:
     from estimation import derive
@@ -211,7 +216,7 @@ elif S.step==3:
       item=derive(derived.get(k),rr,units[k])
       if item and number(item,k) is not None:out[k]=item
     except Exception as e:st.warning('Derived estimates unavailable: '+str(e))
-  if len(out)==1:raise RuntimeError('No investment evidence validated; retry or use an explicitly illustrative case.')
+  if len(out)==1:st.warning('No investment evidence validated; use explicitly approved scenario assumptions or retry.')
   return out
  proposed=run_once('investment',investment) or S.get('investment_draft') or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':[]}};st.caption('Review matched excerpts and units. Percentage conversions are supported; missing costs are not zero.')
  table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence'),'Basis':proposed.get(k,{}).get('basis',''),'Reference':'; '.join(proposed.get(k,{}).get('links',[]))} for k,u in units.items()];st.dataframe(pd.DataFrame(table),hide_index=True)
@@ -292,7 +297,7 @@ if S.step>0:
 with st.expander('Source library and search diagnostics'):
  st.write(f'{len(S.sources)} retrieved sources')
  links(S.sources)
- for err in S.get('search_errors',[]):st.write(err)
+ for err in S.get('search_errors',[])+S.get('location_diagnostics',[]):st.write(err)
 with st.sidebar.expander('Ask FeasibilityAI',expanded=True):
  q=st.text_input('Question')
  if st.button('Research and answer',disabled=not q.strip()):
