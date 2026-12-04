@@ -84,7 +84,7 @@ def show(m):
  label,color=verdict(m);getattr(st,color)(label)
  if m:st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
- S.done={};S.a={};S.basis={};S.sources=[];S.site=None;S.route=None
+ S.done={};S.a={};S.basis={};S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None)
 st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V3')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
@@ -119,24 +119,46 @@ if S.step==0:
  if st.button('Start assessment',type='primary',disabled=not p.strip() or not (c or mode in cases)):
   saved_sources=list(S.sources);reset_downstream();S.sources=saved_sources;S.project=p;S.unit=u;S.capacity=c or cases[mode]['capacity'];S.case=mode;go(1)
 elif S.step==1:
+ from location_screen import assess, WEIGHTS
+ import time
  def locations():
-  rr=research('Oman industrial zones utilities feedstock logistics incentives official')
-  return ask(f'Screen out office parks, airports and unsuitable zones for heavy industry unless project-specific evidence supports them. Never merge distinct locations. Compare Oman locations for {S.project} at {S.capacity} {S.unit}/year. Return sites array with name, basis, quote, source_ids, limitations. Rank by evidence of project suitability; prioritize project-specific industrial activity, feedstock, utilities, export logistics and land. No invented scores. Discover all relevant Oman industrial locations from evidence, including smaller industrial cities and free zones; do not restrict to a fixed list. Compare project-specific suitability and explicitly state unknowns.',rr)
- result=run_once('locations',locations) or {};valid=[]
- for item in result.get('sites',[]):
-  rs=evidence(item)
-  if rs and item.get('name'):
-   valid.append(item['name']);st.subheader(item['name']);st.write(item.get('basis',''),item.get('limitations',''));st.caption(item.get('quote',''));links(rs)
- if valid:st.info('AI provisional recommendation: '+valid[0]+' — review cited evidence before approval.')
- else:st.warning('No location recommendation with matching evidence. Retry research or select a location provisionally.')
- options=list(dict.fromkeys(valid));site=st.radio('Approve location',options,index=options.index(S.site) if S.site in options else None) if options else None
- if not options:st.info('Research must identify a supported location before approval.')
- if st.button('Retry location research'):st.rerun()
- if st.button('Approve location & continue',type='primary',disabled=not site):
-  if S.site!=site:
-   for k in ['engineering','investment','recommendations','alternatives']:S.done.pop(k,None)
-   S.a={};S.basis={};S.route=None
-  S.site=site;go(2)
+  with st.spinner('Discovering individual sites and checking project-specific resources…'):
+   start=time.monotonic();result=assess(S.project,S.capacity,S.unit,S.sources)
+   result['seconds']=round(time.monotonic()-start,1)
+   if not any(x['coverage'] for x in result['sites']):raise RuntimeError('No site-specific suitability evidence validated. Retry live research.')
+   return result
+ if st.button('Retry location research',disabled=bool(S.done.get('locations_v34',{}).get('sites')) and any(x['eligible'] for x in S.done.get('locations_v34',{}).get('sites',[]))):
+  S.done.pop('locations_v34',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
+ if S.get('location_retry'):
+  S.pop('location_retry',None)
+  try:S.done['locations_v34']=locations()
+  except Exception as e:st.error(str(e))
+ result=S.done.get('locations_v34')
+ if result is None and not S.get('location_attempted'):
+  S['location_attempted']=True;result=run_once('locations_v34',locations)
+ result=result or {};sites=result.get('sites',[]);S.done['locations']={'sites':sites}
+ if sites:
+  st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
+  st.dataframe(pd.DataFrame([{'Individual site':x['name'],**{k:x['criteria'][k]['score'] for k in WEIGHTS},'Evidence coverage (%)':x['coverage'],'Score lower /10':x['lower'],'Score upper /10':x['upper']} for x in sites]),hide_index=True)
+  st.caption('Weights: '+', '.join(f'{k} {v}%' for k,v in WEIGHTS.items())+'. Unknown criteria remain blank; score interval allows 0–10 for unknowns. Supported=10, constraint=5, unsuitable=0.')
+  for x in sites:
+   with st.expander(x['name']+' — evidence and limitations'):
+    for k,v in x['criteria'].items():
+     st.write(k+': '+v['status']+' — '+v['basis']);st.caption(v['quote']);links(refs(v))
+  eligible=[x for x in sites if x['eligible']]
+  winner=eligible[0] if eligible else None
+  if winner and all(winner['lower']>x['upper'] for x in sites if x is not winner):st.success('Preliminary recommended location: '+winner['name'])
+  else:st.warning('No defensible unique winner yet. Evidence gaps or overlapping score ranges prevent a firm recommendation.')
+  options=[x['name'] for x in sites if not any(v['status']=='unsuitable' for v in x['criteria'].values())]
+  site=st.radio('Select individual location for preliminary assessment',options,index=None) if options else None
+  confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.')
+  if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
+   if S.site!=site:
+    for k in ['engineering','investment','recommendations','alternatives']:S.done.pop(k,None)
+    S.a={};S.basis={};S.route=None
+   S.site=site;go(2)
+  for err in result.get('errors',[]):st.caption(err)
+ else:st.warning('No supported individual location assessment yet. Retry research.')
 elif S.step==2:
  def engineering():
   rr=research(f'{S.site} commercial process technology equipment process flow safety')
