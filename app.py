@@ -95,7 +95,7 @@ def show(m):
  if m:st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('investment_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V4.1 controlled assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V4.2 regression-tested assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -203,7 +203,7 @@ elif S.step==3:
     if k!='capacity':out[k]={'value':v,'status':'Illustrative case only','basis':'Test fixture, not market evidence','links':[]}
    return out
   for query,keys in [('plant capital cost equipment installation construction working capital capacity utilization lifetime',list(units)[1:11]),('operating costs electricity water gas feedstock labor maintenance land tariffs',list(units)[11:24]),('selling price revenue Oman tax customs VAT financing discount rate',list(units)[24:])]:
-   try:rr=research(f'{S.site} {query}')
+   try:rr=research(f'{S.site} {S.route} {query}')
    except Exception as e:st.warning(str(e));continue
    try:out.update(extract(keys,rr))
    except Exception as e:st.warning('Direct extraction: '+str(e))
@@ -235,7 +235,7 @@ elif S.step==3:
  if missing and st.button('Search missing parameters again'):
   try:
    for group in [missing[i:i+8] for i in range(0,len(missing),8)]:
-    rr=research(f'{S.site} {S.route} '+ ' '.join(group));proposed.update(extract(group,rr))
+    rr=research(f'{S.site} {S.route} '+ ' '.join(group));proposed.update(extract(group,rr));S['investment_draft']=dict(proposed)
    S.done['investment']=proposed;st.rerun()
   except Exception as e:st.error(str(e))
  if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing)):

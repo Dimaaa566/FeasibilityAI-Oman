@@ -45,9 +45,10 @@ def evaluate(name,assessment,rows):
  byid={str(r['id']):r for r in rows if matches(name,r)}
  criteria={}; total=0; coverage=0
  for k,w in WEIGHTS.items():
-  item=assessment.get('criteria',{}).get(k,{})
+  raw=assessment.get('criteria',assessment)
+  item=next((v for key,v in raw.items() if norm(key)==norm(k)),{}) if isinstance(raw,dict) else {}
   if not isinstance(item,dict):item={}
-  r=byid.get(str(item.get('source_id'))); status=item.get('status');q=item.get('quote','')
+  r=byid.get(str(item.get('source_id'))); status=str(item.get('status','')).lower().strip();q=item.get('quote','')
   reason=''
   if status not in ('supported','constraint','unsuitable'):reason='AI did not establish criterion'
   elif not r:reason='Source ID absent or site name not present in cited source'
@@ -80,7 +81,7 @@ def assess(project,capacity,unit,sources):
    for n in re.findall(pattern,r['title']+' '+r['text']):
     if single(n) and norm(n) not in [norm(a) for a in names]:names.append(n)
  if not names:return {'sites':[],'errors':errors+['No individually named site found in retrieved excerpts.']}
- names=sorted(names,key=norm)[:5]
+ names=names[:5]
  queries=[q for n in names for q in (f'{n} Oman {project} renewable electricity water feedstock utilities',f'{n} Oman industrial land port logistics incentives environmental permits')]
  rows,errs=search(queries);errors+=errs;targeted=register(rows,sources)
  allrows=list({r['id']:r for r in targeted+discovery}.values()); sites=[]
@@ -89,8 +90,16 @@ def assess(project,capacity,unit,sources):
   combined=list({r['id']:r for rs in relevant_by_site.values() for r in rs}.values())
   batch=ai(f'Assess each individual site {names} for {project} at {capacity} {unit}/year. Criteria {list(WEIGHTS)}. Return object keyed by exact site name, each containing criteria mapping to status supported|constraint|unsuitable|unknown, source_id, verbatim quote, basis. Supported requires project-specific evidence, not generic existence. Unknown if insufficient. Never infer permits or utility capacity.',combined)
  except Exception as e:errors.append(str(e));batch={}
+ if isinstance(batch.get('sites'),dict):batch=batch['sites']
+ fallback_budget=1
  for n in names:
-  relevant=relevant_by_site[n];site=evaluate(n,batch.get(n,{}) if isinstance(batch.get(n),dict) else {},relevant)
+  relevant=relevant_by_site[n];site=evaluate(n,next((v for key,v in batch.items() if norm(key)==norm(n) and isinstance(v,dict)),{}),relevant)
+  if relevant and not site['coverage'] and fallback_budget:
+   fallback_budget-=1
+   try:
+    retry=ai(f'Assess ONLY {n} for {project}. Return JSON with criteria object keyed by {list(WEIGHTS)}; each value has status, source_id, exact quote, basis. Unknown if unsupported.',relevant)
+    site=evaluate(n,retry,relevant)
+   except Exception as e:errors.append(f'{n}: {e}')
   if relevant:site['quote']=relevant[0]['text'];site['source_ids']=[relevant[0]['id']];site['candidate_sources']=[r['id'] for r in relevant[:5]]
   sites.append(site)
  sites.sort(key=lambda x:(-x['eligible'],-x['lower'],-x['coverage'],norm(x['name'])))

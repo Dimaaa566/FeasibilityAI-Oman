@@ -3,6 +3,9 @@ import numpy_financial as nf
 # All money in OMR; rates are fractions. Constant real annual operations.
 def calculate(a):
  q=a['capacity']*a['utilization']; n=int(a['years']); d=a['discount'];
+ if any(not isinstance(v,(int,float)) or not math.isfinite(v) or v<0 for v in a.values()): raise ValueError('Inputs must be finite nonnegative numbers')
+ if any(a[k]>1 for k in ('utilization','import_share','customs','contingency','vat','vat_recovery','tax','debt_share','interest','discount')): raise ValueError('Rates must be fractions')
+ if a['debt_share'] and not 1<=a['loan_years']<=n: raise ValueError('Loan term must fit project lifetime')
  if q<=0 or n<1 or d<0: raise ValueError('Positive output and lifetime required')
  direct=sum(a[k] for k in ('equipment','installation','construction','infrastructure'))
  duty=a['equipment']*a['import_share']*a['customs']; contingency=(direct+duty)*a['contingency']; vat=(direct+duty+contingency)*a['vat']*(1-a['vat_recovery']); fixed_cap=direct+duty+contingency+vat; tci=fixed_cap+a['working_capital'];
