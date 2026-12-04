@@ -1,4 +1,4 @@
-"""Small, cached Groq-compatible client with bounded rate-limit handling."""
+"""Cached Groq-compatible client with bounded HTTP 429 handling."""
 import hashlib
 import json
 import os
@@ -47,7 +47,8 @@ def _complete_uncached(prompt, json_mode=False):
             time.sleep(min(max(delay, 0), 8) + random.uniform(0, .2))
             continue
         if response.status_code >= 500 and attempt < 2:
-            time.sleep(2 ** attempt); continue
+            time.sleep(2 ** attempt)
+            continue
         if not response.ok:
             raise RuntimeError(f'Cloud AI request failed (HTTP {response.status_code}). Check model, credentials, or provider quota.')
         try:
@@ -58,7 +59,7 @@ def _complete_uncached(prompt, json_mode=False):
 
 
 def _complete(prompt, json_mode=False):
-    """Cache exact prompt/model completions locally; never cache errors or partial responses."""
+    """Cache exact successful prompt/model completions; exceptions are never cached."""
     _, model, base = configuration()
     fingerprint = hashlib.sha256(json.dumps(
         [base, model, bool(json_mode), str(prompt)], ensure_ascii=False).encode()).hexdigest()

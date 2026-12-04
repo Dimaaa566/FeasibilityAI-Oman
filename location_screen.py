@@ -2,7 +2,7 @@
 import json
 import re
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from datetime import datetime, timezone
 from research import web
 from cloud_ai import _complete
@@ -11,14 +11,13 @@ WEIGHTS = {'Feedstock': 20, 'Energy': 20, 'Water': 15, 'Infrastructure': 10,
            'Logistics': 15, 'Land': 10, 'Incentives': 5, 'Environment and safety': 5}
 SITE_TERMS = ('free zone', 'industrial city', 'industrial estate', 'industrial area',
               'economic zone', 'port', 'industrial park')
-PROJECT_TERMS = ('project', 'plant', 'facility', 'operator', 'company', 'investment')
 
 def norm(value):
     return ' '.join(re.findall(r'\w+', unicodedata.normalize('NFKC', str(value)).casefold()))
 
 def single(name):
     return isinstance(name, str) and 3 <= len(name.strip()) <= 100 and not re.search(
-        r'[,;()/]|\b(?:cities|locations|zones|estates|projects|plants|facilities|operators|various|multiple|all oman)\b',
+        r'[,;()/]|\b(?:cities|locations|projects|plants|facilities|operators|various|multiple|all oman)\b',
         name.strip(), re.I)
 
 def matches(name, record):
@@ -27,38 +26,37 @@ def matches(name, record):
     return bool(candidate) and f' {candidate} ' in f' {text} '
 
 def is_geographic_site(name, record):
-    """Require location-type context; an industrial project/facility name alone is insufficient."""
+    """A project/operator mention alone is not proof of a geographic site."""
     text = (record.get('title', '') + ' ' + record.get('text', '')).casefold()
     n = str(name).casefold().strip()
     if not single(name) or not matches(name, record):
         return False
-    if any(term in n for term in PROJECT_TERMS):
+    if re.search(r'\b(project|plant|facility|operator|company)\b', n):
         return False
-    # Accept recognized geographic facility classes only when the cited excerpt discusses them.
     return any(term in n for term in SITE_TERMS) or bool(re.search(
-        rf'\b(?:industrial estate|industrial city|free zone|economic zone|industrial area|industrial park|port)\b[^.\n]{{0,100}}\b{re.escape(n)}\b',
-        text, re.I))
+        rf'\b(?:industrial estate|industrial city|free zone|economic zone|industrial area|industrial park|port)\b[^.\n]{{0,100}}\b{re.escape(n)}\b', text, re.I))
 
 def quote_ok(quote, record):
     if not isinstance(quote, str) or len(quote.strip()) < 12:
         return False
     q = norm(quote); text = norm(record.get('text', ''))
-    # Exact normalized substring is reliable across whitespace, punctuation and Unicode spacing.
     return bool(q) and f' {q} ' in f' {text} '
 
 def search(queries, timeout=24):
     rows, errors = [], []
-    with ThreadPoolExecutor(max_workers=min(6, max(1, len(queries)))) as pool:
-        futures = {pool.submit(web, query): query for query in queries}
-        try:
-            for future in as_completed(futures, timeout=timeout):
-                query = futures[future]
-                try: rows.extend(future.result())
-                except Exception as exc: errors.append(f'{query}: {exc}')
-        except TimeoutError:
-            for future, query in futures.items():
-                if not future.done():
-                    future.cancel(); errors.append(f'{query}: deadline reached; other results retained')
+    pool = ThreadPoolExecutor(max_workers=min(6, max(1, len(queries))))
+    futures = {pool.submit(web, query): query for query in queries}
+    try:
+        for future in as_completed(futures, timeout=timeout):
+            query = futures[future]
+            try: rows.extend(future.result())
+            except Exception as exc: errors.append(f'{query}: {exc}')
+    except TimeoutError:
+        for future, query in futures.items():
+            if not future.done():
+                future.cancel(); errors.append(f'{query}: deadline reached; partial results retained')
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return rows, errors
 
 def register(rows, sources):
@@ -105,7 +103,7 @@ def evaluate(name, assessment, rows):
     site_rows = [r for r in rows if matches(name, r)]
     byid = {str(r.get('id')): r for r in site_rows}
     submitted = _criterion_map(assessment); criteria = {}; total = coverage = 0
-    aliases = {'environment and safety': ('environment', 'safety', 'environment and safety')}
+    aliases = {'environment and safety': ('environment', 'safety')}
     for criterion, weight in WEIGHTS.items():
         keys = (norm(criterion),) + aliases.get(norm(criterion), ())
         item = next((submitted[k] for k in keys if k in submitted), {})
@@ -118,7 +116,8 @@ def evaluate(name, assessment, rows):
         if not isinstance(ids, list): ids = [ids] if ids is not None else []
         if item.get('source_id') is not None: ids.insert(0, item['source_id'])
         quote = str(item.get('quote', '')).strip()
-        cited = next((byid.get(str(sid)) for sid in ids if byid.get(str(sid)) and quote_ok(quote, byid[str(sid)])), None)
+        cited = next((byid.get(str(sid)) for sid in ids
+                      if byid.get(str(sid)) and quote_ok(quote, byid[str(sid)])), None)
         reason = ''
         if status not in ('supported', 'constraint', 'unsuitable'):
             reason = 'No supported status returned'
@@ -143,14 +142,16 @@ def assess(project, capacity, unit, sources):
     rows, errors = search(queries)
     discovery = register(rows, sources)
     discovery = list({r['id']: r for r in (list(sources) + discovery) if r.get('text')}.values())
-    discovery = sorted(discovery, key=lambda r: (not bool(re.search(r'industrial|free zone|economic zone|port|duqm|sohar|salalah', r.get('title', ''), re.I)), r['id']))[:60]
+    discovery = sorted(discovery, key=lambda r: (not bool(re.search(
+        r'industrial|free zone|economic zone|port|duqm|sohar|salalah', r.get('title', ''), re.I)), r['id']))[:60]
     if not discovery: return {'sites': [], 'errors': errors + ['No live location discovery evidence retrieved.']}
     try:
         found = ai(f'Identify up to five individual geographic industrial locations in Oman relevant to {project} at {capacity} {unit}/year. Return sites array with exact name and source_id. Exclude project names, operators, companies, and plant/facility names. A cited source must establish the candidate as a geographic zone, estate, port, or industrial city.', discovery)
     except Exception as exc:
         errors.append('Discovery AI: ' + str(exc)); found = {}
     names = []
-    for candidate in found.get('sites', []) if isinstance(found.get('sites', []), list) else []:
+    candidates = found.get('sites', []) if isinstance(found.get('sites', []), list) else []
+    for candidate in candidates:
         if not isinstance(candidate, dict): continue
         name = candidate.get('name')
         source = next((r for r in discovery if str(r.get('id')) == str(candidate.get('source_id'))), None)
@@ -162,6 +163,26 @@ def assess(project, capacity, unit, sources):
                 if is_geographic_site(name, record) and norm(name) not in [norm(x) for x in names]: names.append(name)
     names = names[:5]
     if not names: return {'sites': [], 'errors': errors + ['No individually named geographic industrial site found; project names were excluded.']}
-    targeted_queries = [f'{name} Oman {project} electricity water feedstock utilities',
-                        f'{name} Oman industrial land port logistics incentives environmental permits'
-                        for name in names]
+    targeted_queries = []
+    for name in names:
+        targeted_queries.extend([f'{name} Oman {project} electricity water feedstock utilities',
+            f'{name} Oman industrial land port logistics incentives environmental permits'])
+    targeted, errs = search(targeted_queries); errors.extend(errs)
+    register(targeted, sources)
+    allrows = list({r['id']: r for r in sources if r.get('text')}.values())
+    relevant_by_site = {name: [r for r in allrows if matches(name, r)][:12] for name in names}
+    combined = list({r['id']: r for group in relevant_by_site.values() for r in group}.values())
+    try:
+        batch = ai(f'Assess each individual site {names} for {project} at {capacity} {unit}/year. Return sites array. Each site has exact name and criteria keyed by {list(WEIGHTS)}. For each criterion provide status (supported, constraint, unsuitable, unknown), one source_id, exact verbatim quote from that source, and a concise evidence basis. Assess only what the evidence says; unknown otherwise.', combined)
+    except Exception as exc:
+        errors.append('Assessment AI: ' + str(exc)); batch = {}
+    sites = []
+    for name in names:
+        relevant = relevant_by_site[name]
+        site = evaluate(name, normalize_assessment(batch, name), relevant)
+        if not site['coverage'] and relevant:
+            errors.append(f'{name}: no criterion passed source/quote validation; see retained evidence.')
+        site['candidate_sources'] = [r['id'] for r in relevant[:8]]
+        sites.append(site)
+    sites.sort(key=lambda x: (-x['eligible'], -x['lower'], -x['coverage'], norm(x['name'])))
+    return {'sites': sites, 'errors': errors}

@@ -1,7 +1,6 @@
 """Free public-source retrieval with bounded requests and per-query caching."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from datetime import datetime, timezone
-from functools import partial
 from html import unescape
 import re
 import time
@@ -28,7 +27,7 @@ def _get(url, **kwargs):
     raise RuntimeError(f"Public source request failed: {last or 'retry limit reached'}")
 
 def web(q):
-    """Use free DDGS providers; preserve partial success and avoid long serial fallbacks."""
+    """Use free DDGS providers; return first usable result set with bounded fallback."""
     from ddgs import DDGS
     errors = []
     for backend in ('auto', 'bing', 'duckduckgo'):
@@ -72,17 +71,15 @@ def _queries(project, extra):
     if 'capacity' in extra.lower():
         return [q, f'{project} commercial plant production capacity annual',
                 f'{project} techno economic assessment plant capacity']
-    # Split broad requests into targeted searches to increase relevance.
     return [q, f'{project} Oman {extra} official', f'{project} {extra} technical study']
 
 def _collect(project, extra='', deep=False):
-    queries = _queries(project, extra)
-    jobs = [(web, query) for query in queries] + [(scholarly, f'{project} {extra}'),
-                                                    (crossref, f'{project} {extra}')]
+    jobs = [(web, query) for query in _queries(project, extra)] + [
+        (scholarly, f'{project} {extra}'), (crossref, f'{project} {extra}')]
     out, errors = [], []
-    # One bounded worker per source job. Consume completed results; timeouts don't discard successes.
-    with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
-        futures = {pool.submit(fn, query): (fn.__name__, query) for fn, query in jobs}
+    pool = ThreadPoolExecutor(max_workers=min(6, len(jobs)))
+    futures = {pool.submit(fn, query): (fn.__name__, query) for fn, query in jobs}
+    try:
         for future in as_completed(futures, timeout=24):
             name, query = futures[future]
             try:
@@ -93,12 +90,20 @@ def _collect(project, extra='', deep=False):
                                     'accessed': datetime.now(timezone.utc).isoformat()})
             except Exception as exc:
                 errors.append(f'{name} ({query}): {exc}')
-    # Deduplicate exact excerpts only. A second excerpt from one page may carry distinct facts.
-    seen = set(); unique = []
+    except TimeoutError:
+        for future, (name, query) in futures.items():
+            if not future.done():
+                future.cancel()
+                errors.append(f'{name} ({query}): deadline reached; other results retained')
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    # Preserve distinct excerpts from a page; they may contain separate facts.
+    seen, unique = set(), []
     for record in out:
         key = (record['url'], ' '.join(record['text'].casefold().split()))
         if key not in seen:
-            seen.add(key); unique.append(record)
+            seen.add(key)
+            unique.append(record)
     for idx, record in enumerate(unique, 1):
         record['id'] = idx
     return unique, errors
@@ -108,6 +113,6 @@ def context(sources, topics=None):
                      for s in sources if topics is None or s.get('topic') in topics)
 
 def collect(project, extra='', deep=False):
-    """Retrieve live evidence; successful query results are cached to avoid repeated free API use."""
+    """Cache successful live-search snapshots; failures never enter the cache."""
     key = [str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))

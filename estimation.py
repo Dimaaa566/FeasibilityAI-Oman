@@ -5,7 +5,7 @@ import re
 
 def _validated_inputs(inputs, records):
     if not isinstance(inputs, list) or not 1 <= len(inputs) <= 5: return None
-    values, links, quotes = [], [], []
+    values, links, quotes, source_ids = [], [], [], []
     for item in inputs:
         if not isinstance(item, dict): return None
         value, quote = item.get('value'), item.get('quote', '')
@@ -16,16 +16,17 @@ def _validated_inputs(inputs, records):
         numbers = [float(token.replace(',', '')) for token in re.findall(r'(?<!\w)\d[\d,]*(?:\.\d+)?', quote)]
         if not any(math.isclose(value, number, rel_tol=1e-9) for number in numbers): return None
         values.append(float(value)); links.append(record.get('url')); quotes.append(quote)
-    return values, links, quotes
+        source_ids.append(item.get('source_id'))
+    return values, links, quotes, source_ids
 
 
 def derive(item, records, unit):
-    """Allowed operations use only cited numbers; percent requires an explicit base and rate."""
+    """Allowed operations use cited numbers only; percent requires a base and rate."""
     if not isinstance(item, dict): return None
     operation = str(item.get('operation', 'direct')).casefold()
     validated = _validated_inputs(item.get('inputs'), records)
     if not validated: return None
-    values, links, quotes = validated
+    values, links, quotes, source_ids = validated
     try:
         if operation == 'direct' and len(values) == 1: result = values[0]
         elif operation == 'percent' and len(values) == 2: result = values[0] * values[1] / 100
@@ -39,4 +40,4 @@ def derive(item, records, unit):
     return {'value': result, 'status': 'Source-derived arithmetic estimate — verify units and scope',
             'basis': f'{operation}({values}); {basis}; target unit {unit}',
             'links': list(dict.fromkeys(x for x in links if x)),
-            'quote': ' | '.join(quotes), 'source_ids': [x.get('source_id') for x in item['inputs']]}
+            'quote': ' | '.join(quotes), 'source_ids': source_ids}
