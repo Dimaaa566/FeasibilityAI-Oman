@@ -1,0 +1,58 @@
+name: FeasibilityAI Automated Tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download project
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Check Python syntax
+        run: python -m compileall -q .
+
+      - name: Check module imports
+        run: |
+          python -c "import economics"
+          python -c "import research"
+          python -c "import cloud_ai"
+
+      - name: Check Streamlit application
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+          app = AppTest.from_file("app.py")
+          app.run(timeout=60)
+          assert not app.exception, str(app.exception)
+          print("Application startup test passed")
+          PY
+
+      - name: Run existing automated tests
+        run: |
+          python -m pytest -q || {
+            status=$?
+            if [ "$status" -ne 5 ]; then
+              exit "$status"
+            fi
+            echo "No automated test files found."
+          }
