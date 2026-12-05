@@ -143,6 +143,10 @@ def _queries(project, extra):
     if 'industrial zones' in extra.lower() or 'industrial estates' in extra.lower():
         return [q, 'Oman industrial cities free zones special economic zones OPAZ Madayn',
                 f'{project} Oman industrial project location utilities logistics']
+    if extra.lower().startswith('selling price'):
+        return [f'{project} Oman selling price per tonne manufacturer wholesale',
+                f'{project} Oman exports quantity value site:wits.worldbank.org',
+                f'{project} Oman trade statistics EU GCC product price per tonne']
     if extra.lower().startswith('commercial plant annual production capacity'):
         return [f'{project} Oman plant capacity {extra.split()[-1]} per year site:opaz.gov.om OR site:investoman.om OR site:fm.gov.om',
                 f'{project} commercial plant production capacity tonnes per year',
@@ -206,5 +210,5 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = ['research-v5', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v552', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))

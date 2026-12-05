@@ -13,7 +13,9 @@ ALIASES = {
     'm3': r'(?:m[³3]|cubic\s+met(?:er|re)s?)',
     'year': r'(?:years?|yr|annum)',
 }
-MONEY = {'OMR': r'(?:OMR|RO|Omani\s+rials?)', 'baisa': r'(?:baisa|baiza|bz)'}
+CBO_PEG = 'https://cbo.gov.om/Pages/FixedPeg.aspx'
+USD_PER_OMR = 2.6008
+MONEY = {'USD': r'(?:USD|US\s*dollars?)', 'OMR': r'(?:OMR|RO|Omani\s+rials?)', 'baisa': r'(?:baisa|baiza|bz)'}
 
 
 def canonical(unit):
@@ -46,7 +48,7 @@ def quote_number(quote, value, unit):
     # Reject a quoted denominator when extracting a whole-amount cost.
     end=r'(?!\s*(?:/|per\b))' if len(parts)==1 else ''
     patterns=[amount+head_pattern+r'\b'+suffix+end]
-    if head in {'omr','baisa'}:
+    if head in {'omr','baisa','usd'}:
         patterns.append(r'(?<!\w)'+head_pattern+r'\s+'+amount+suffix+end)
     multipliers={'million':1e6,'billion':1e9,'thousand':1e3}
     return any(math.isclose(float(raw.replace(',',''))*multipliers.get(mag.casefold(),1),value)
@@ -60,7 +62,7 @@ def normalize(value, source_unit, target_unit):
     if dst=='fraction' and src in ('%','percent'):return value/100
     s,d=src.split('/'),dst.split('/')
     if len(s)!=len(d):raise ValueError('Incompatible units')
-    money={'baisa':.001,'omr':1.}
+    money={'baisa':.001,'omr':1.,'usd':1/USD_PER_OMR}
     energy={'kwh':1.,'mwh':1000.}
     mass={'kg':.001,'tonne':1.,'t':1.,'metrictonne':1.}
     def ratio(first,second):
@@ -85,7 +87,8 @@ def normalize_observation(item, target, sources):
     numeric=canonical(source_unit)!=canonical(target)
     return {'value':result,'basis':str(item.get('basis','')).strip()+
             (f' | Converted {value:g} {source_unit} to {result:g} {target}.' if numeric else ''),
-            'quote':quote,'links':[source['url'] for source in sources],
+            'quote':quote,'links':list(dict.fromkeys([source['url'] for source in sources]+
+                ([CBO_PEG] if 'usd' in canonical(source_unit).split('/') and numeric else []))),
             'status':'Engineering estimate — unit conversion' if numeric else 'Excerpt matched — applicability requires review'}
 
 
@@ -139,6 +142,27 @@ def scoped_ratio(key, spec, product_unit, normalize_item):
             'quote':' | '.join(quotes),'links':links}
 
 
+
+def mass_capacity(quote):
+    """Accept a mass figure only when the same clause makes it annual output."""
+    for clause in re.split(r'[;.]\s+|,\s+(?=(?:about|and|while)\b)', quote, flags=re.I):
+        match=re.search(
+            rf'\b((?:(?:annual|yearly)\s+)?(?:(?:nameplate|production|output)\s+)?capacity)\b'
+            rf'[^.;0-9]{{0,25}}({NUMBER})\s*(?:metric\s+)?(?:tonnes?|MT|t)\b'
+            rf'(?:\s*((?:/|per\s+)(?:yr|year|annum|day|month|week|h|hour)s?\b))?',clause,re.I)
+        if not match:
+            continue
+        label, amount, period=match.groups()
+        if period and not re.search(r'(?:yr|year|annum)s?$',period,re.I):
+            continue
+        if not period and not re.search(r'\b(?:annual|yearly)\b',label,re.I):
+            continue
+        if re.search(r'\b(?:wastewater|effluent|inventory|waste handling|storage)\b',clause,re.I):
+            continue
+        return float(amount.replace(',',''))
+    return None
+
+
 def capacity_from_excerpt(project, target_unit, records):
     """Recover a documented mass nameplate benchmark when AI extraction is unavailable."""
     from assessment_tools import local_capacity_source
@@ -156,17 +180,62 @@ def capacity_from_excerpt(project, target_unit, records):
         if coverage<min(2,len(keywords)):
             continue
         for sentence in re.split(r'(?<=[.!?])\s+',row['text']):
-            if not re.search(r'\bcapacity\b',sentence,re.I):
-                continue
-            annual=re.search(r'\b(?:annual|annually|per annum|per year)\b|/(?:yr|year)\b',sentence,re.I)
-            if not annual:
-                continue
-            number=re.search(rf'\bcapacity\b[^.;0-9]{{0,25}}({NUMBER})\s*(?:metric\s+)?(?:tonnes?|MT|t)\b',sentence,re.I)
-            if not number:
+            value=mass_capacity(sentence)
+            if value is None:
                 continue
             local=local_capacity_source(row)
             matches.append((not local,-coverage,row['id'],{
-                'value':float(number[1].replace(',','')),'quote':sentence.strip(),
+                'value':value,'quote':sentence.strip(),
                 'basis':'Published annual nameplate output for the cited comparator. Confirm product mix, market and scale before adopting.',
                 'source_ids':[row['id']],'local':local}))
     return min(matches,key=lambda row:row[:3])[3] if matches else None
+
+
+_WITS_REPORT = re.compile(
+    r'/trade/comtrade/en/country/OMN/year/((?:19|20)\d{2})/tradeflow/Exports/partner/ALL/product/(\d{6})/?')
+_TRADE_HEADLINE = re.compile(
+    rf"Oman exports of (.+?) was \$({NUMBER})K and quantity ({NUMBER})\s*Kg\b", re.I)
+
+
+def export_price_comparisons(project, target_unit, records):
+    """Read public trade unit values as opt-in, broad market comparisons."""
+    from urllib.parse import urlsplit
+
+    if canonical(target_unit) not in {'tonne', 't', 'kg'}:
+        return []
+    def terms(text):
+        generic={'oman','manufacturing','manufacture','plant','project','production','process','industrial'}
+        return {word.rstrip('s') for word in re.findall(r'[a-z]{3,}',text.casefold().replace('aluminum','aluminium'))}-generic
+
+    product_terms=terms(project)
+    matches={}
+    for row in records:
+        try:
+            url=urlsplit(row['url'])
+        except ValueError:
+            continue
+        if url.scheme!='https' or url.netloc!='wits.worldbank.org':
+            continue
+        path=_WITS_REPORT.fullmatch(url.path)
+        quote=_TRADE_HEADLINE.search(row['text'])
+        if not path or not quote:
+            continue
+        period,code=path.groups()
+        product,usd_thousand,kg=quote.groups()
+        overlap=product_terms & terms(product)
+        if len(overlap)<2 and not any(len(term)>=9 for term in overlap):
+            continue
+        value=float(usd_thousand.replace(',',''))
+        quantity=float(kg.replace(',',''))
+        if value<=0 or quantity<=0:
+            continue
+        if code in matches and matches[code]['period']>=period:
+            continue
+        unit_value=value*1000/quantity/USD_PER_OMR
+        if canonical(target_unit)!='kg':
+            unit_value*=1000
+        matches[code]={'value':unit_value,'period':period,'label':f'{period} · HS {code} · {product}',
+            'status':'Engineering estimate — adopted export unit-value proxy',
+            'basis':f'{period} Oman exports, HS {code}. USD {value*1000:,.0f} ÷ {quantity:,.0f} kg, converted at the CBO peg to OMR/{target_unit}. Aggregate customs value, sensitive to product mix and sales terms. Confirm product match and adjust to ex-works terms.',
+            'quote':quote[0],'links':[row['url'],CBO_PEG]}
+    return list(matches.values())

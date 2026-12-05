@@ -1,7 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
-from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, normalize_observation, scoped_ratio
+from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, export_price_comparisons, mass_capacity, normalize_observation, scoped_ratio
 from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
@@ -91,7 +91,7 @@ def extract(keys,records=None,benchmark_sink=None):
  paired_prompt=''
  if set(keys)&RATIO_FIELDS.keys():
   paired_prompt=' When direct values are missing, include paired_observations for price (net product sales OMR/year and same product sales volume/year), utilization (actual production and nameplate annual capacity), or tariff (total annual electricity bill and annual kWh). Each entry needs same_scope true, period as the four-digit year, and numerator and denominator with the observation schema. Both quotes must show the reporting year, original figure and measurement from the same source. Do not pair unrelated products or years.'
- result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Allowed compatible conversions: OMR or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt,records)
+ result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Allowed compatible conversions: OMR, USD or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt,records)
  if benchmark_sink is not None:
   for item in items(result,'published_benchmarks'):
    value=item.get('value')
@@ -172,7 +172,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.5.1 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.5.2 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -208,6 +208,8 @@ if S.step==0:
    except RuntimeError:
     result={}
    valid=[x for x in items(result,'options') if number(x,'capacity') and evidence(x) and numeric_quote(number(x,'capacity'),str(x.get('quote','')))]
+   if u.strip().casefold() in {'t','tonne','tonnes','metric tonnes'}:
+    valid=[x for x in valid if mass_capacity(x['quote'])==number(x,'capacity')]
    fallback=capacity_from_excerpt(p,u,rr)
    if fallback:
     valid.append(fallback)
@@ -217,7 +219,7 @@ if S.step==0:
    if not valid:raise RuntimeError('No supported capacity benchmark; retry live research.')
    return {'result':{'options':valid[:1]},'sources':list(S.sources)}
   try:
-   saved=cached('capacity_snapshot_v551',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
+   saved=cached('capacity_snapshot_v552',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
   except Exception as e:st.error(str(e))
  options=[];local_benchmark=False
  for item in (S.done.get('capacity_suggestion',{}).get('options',[]) if (p,u)==(S.project,S.unit) else []):
@@ -400,6 +402,18 @@ elif S.step==3:
   with st.expander('Published project-wide investment comparisons'):
    st.caption('Use these comparisons to check scope and order of magnitude. They are separate from approved financial inputs.')
    st.dataframe(pd.DataFrame(benchmarks),hide_index=True)
+ if 'price' not in proposed and 'price' not in S.done.get('additional_cost_evidence',{}) and S.get('case') not in cases:
+  comparisons=export_price_comparisons(S.project,S.unit,S.sources)
+  if comparisons:
+   with st.expander('Public export prices for comparison'):
+    st.caption('Confirm the product and sales terms before adopting a customs unit value as a preliminary selling-price proxy.')
+    index=st.selectbox('Published Oman export comparator',range(len(comparisons)),format_func=lambda i:comparisons[i]['label'])
+    selected=comparisons[index]
+    st.write(f"{selected['value']:,.2f} OMR/{S.unit} · {selected['basis']}")
+    st.markdown(f"[Trade data]({selected['links'][0]}) · [CBO currency peg]({selected['links'][1]})")
+    if st.button('Use selected export price proxy'):
+     S.done.setdefault('additional_cost_evidence',{})['price']={k:v for k,v in selected.items() if k not in {'label','period'}}
+     st.rerun()
  proposed.update(S.done.get('additional_cost_evidence',{}))
  proposed.update(S.done.get('approved_estimates',{}))
  st.caption('Review each value, its source and scope. Commercial cost gaps remain visible.')

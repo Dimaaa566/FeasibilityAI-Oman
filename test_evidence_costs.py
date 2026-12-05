@@ -23,7 +23,7 @@ def test_numeric_quote_rejects_wrong_units_and_unlinked_numbers():
     assert not quote_number('Prices were OMR 2.5 per kg and power was 1200 kWh.',1200,'OMR')
     assert not quote_number('Prices were OMR 2.5 per kg.',2.5,'OMR/tonne')
     assert not quote_number('Prices were OMR 2.5 per kg.',2.5,'OMR')
-    assert not normalize_observation({'value':10,'unit':'USD/kg','quote':'USD 10 per kg'},'OMR/tonne',SOURCE)
+    assert not normalize_observation({'value':10,'unit':'EUR/kg','quote':'EUR 10 per kg'},'OMR/tonne',SOURCE)
 
 
 def test_scaling_needs_supported_scope_and_a_comparable_capacity_range():
@@ -87,3 +87,29 @@ def test_official_retrieval_scope_excludes_other_hosts_and_credentials():
     assert not official_url('https://user:secret@apsr.om/tariffs')
     assert not official_url('http://apsr.om/tariffs')
     assert not official_url('https://apsr.om:444/tariffs')
+
+
+def test_usd_conversion_and_cited_trade_price():
+    from evidence_costs import CBO_PEG, export_price_comparisons, normalize_observation
+
+    url = ('https://wits.worldbank.org/trade/comtrade/en/country/OMN/year/2024/'
+           'tradeflow/Exports/partner/ALL/product/481910')
+    row = {'url': url, 'text': 'Oman exports of Cartons, boxes and cases, of corrugated paper o was $7,934.52K and quantity 8,550,640Kg.'}
+    offers = export_price_comparisons('Corrugated cardboard packaging manufacture', 'tonne', [row])
+    assert abs(offers[0]['value'] - 356.79) < .01
+    assert offers[0]['links'] == [url, CBO_PEG]
+    assert not export_price_comparisons('Aluminium profile extrusion', 'tonne', [row])
+    assert not export_price_comparisons('Corrugated packaging', 'tonne', [{**row,'url':url.replace('Exports','Imports')}])
+    evidence = normalize_observation({'value':2600.8,'unit':'USD/tonne','quote':'Price is 2600.8 USD per tonne.'},
+                                     'OMR/tonne', [{'url':url}])
+    assert abs(evidence['value'] - 1000) < 1e-8
+    assert CBO_PEG in evidence['links']
+
+
+def test_mixed_periods_and_storage_are_not_annual_output():
+    from evidence_costs import mass_capacity
+
+    assert mass_capacity('Production capacity of 60 t per day of paper, about 800 t per year of waste paper.') is None
+    assert mass_capacity('Annual storage capacity is 18,000 tonnes.') is None
+    assert mass_capacity('Annual production capacity is 30,000 MT.') == 30000
+    assert mass_capacity('Factory capacity of 30,000 tonnes per annum.') == 30000
