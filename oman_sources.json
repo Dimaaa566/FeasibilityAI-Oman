@@ -70,5 +70,14 @@
     "topic": "Industrial electricity cost-reflective tariff methodology",
     "url": "https://www.apsr.om/downloadsdocs/CRT_Customer_Guide%28ENG%29.pdf",
     "condition": "APSR guide. Identify the correct billing period, customer category, connection level and load profile. Include bulk energy, applicable transmission and distribution charges, and account charges when estimating the effective rate."
+  },
+  {
+    "topic": "Rial Omani total lending rate comparison",
+    "url": "https://data.gov.om/gsngkvb/monetary-sector?lang=en&tsId=1000100",
+    "condition": "Reported aggregate total-lending rate for September 2026. Used only if explicitly adopted as a preliminary debt-interest proxy. Project terms, fees and cost of equity require separate evidence.",
+    "lending_benchmark": {
+      "rate": 0.0547,
+      "period": "September 2026"
+    }
   }
 ]

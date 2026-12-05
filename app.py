@@ -1,7 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
-from evidence_costs import engineering_equipment, equipment_only, normalize_observation
+from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, normalize_observation, scoped_ratio
 from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
@@ -88,7 +88,10 @@ def extract(keys,records=None,benchmark_sink=None):
  if benchmark_sink is not None:
   benchmark_prompt=' Also return published_benchmarks as a list of comparable project-wide costs in their original currency. Each item has label, value, unit, scope, quote, source_ids. Do not use whole-project costs as individual equipment costs. If an applicable reference reports equipment-only cost, equivalent route capacity and a published equipment exponent, return equipment_scaling with comparable_scope true and cost, capacity, exponent as separately quoted observations. Exponent unit scaling exponent. Otherwise omit the scaling object.'
  targets={key:units[key].replace('/unit','/'+S.unit).replace('units/year',S.unit+'/year') for key in keys}
- result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Allowed compatible conversions: OMR or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt,records)
+ paired_prompt=''
+ if set(keys)&RATIO_FIELDS.keys():
+  paired_prompt=' When direct values are missing, include paired_observations for price (net product sales OMR/year and same product sales volume/year), utilization (actual production and nameplate annual capacity), or tariff (total annual electricity bill and annual kWh). Each entry needs same_scope true, period as the four-digit year, and numerator and denominator with the observation schema. Both quotes must show the reporting year, original figure and measurement from the same source. Do not pair unrelated products or years.'
+ result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Allowed compatible conversions: OMR or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt,records)
  if benchmark_sink is not None:
   for item in items(result,'published_benchmarks'):
    value=item.get('value')
@@ -109,6 +112,12 @@ def extract(keys,records=None,benchmark_sink=None):
   if k=='equipment' and not equipment_only(item.get('quote','')):continue
   if normalized and number(normalized,k) is not None:
    out[k]=normalized
+ pairs=result.get('paired_observations')
+ if isinstance(pairs,dict):
+  for key in (set(keys)&RATIO_FIELDS.keys())-out.keys():
+   estimate=scoped_ratio(key,pairs.get(key),S.unit,
+       lambda item,target:normalize_observation(item,target,observation_sources(item,records)))
+   if estimate and number(estimate,key) is not None:out[key]=estimate
  if benchmark_sink is not None and 'equipment' in keys and 'equipment' not in out:
   example=result.get('equipment_scaling')
   if isinstance(example,dict) and example.get('comparable_scope') is True:
@@ -163,7 +172,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.5 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.5.1 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -194,15 +203,21 @@ if S.step==0:
 
   def capacity_snapshot():
    rr=research('commercial plant annual production capacity '+u)
-   result=ask(f'Find published annual capacity benchmarks for {p} in {u}/year. Return an options array containing up to three directly stated annual capacities with value, quote, source_ids and basis. Include the exact capacity and annual unit in the quote. Do not average or convert unsupported quantities. Prioritize a directly comparable plant in Oman. Only include a foreign comparator if no Oman capacity is available. Prefer one installation of comparable technology and market scale over aggregate company totals or the largest planned expansion. Explain limitations; no unsupported Oman demand or export figures.',rr)
+   try:
+    result=ask(f'For {p}, extract up to three published yearly nameplate capacities in {u}/year. Return options with value, verbatim quote, source_ids and basis. Prioritize the same product in Oman. Omit unrelated quantities.',rr)
+   except RuntimeError:
+    result={}
    valid=[x for x in items(result,'options') if number(x,'capacity') and evidence(x) and numeric_quote(number(x,'capacity'),str(x.get('quote','')))]
+   fallback=capacity_from_excerpt(p,u,rr)
+   if fallback:
+    valid.append(fallback)
    for item in valid:
     item['local']=any(local_capacity_source(row) for row in evidence(item))
    valid.sort(key=lambda item:not item['local'])
    if not valid:raise RuntimeError('No supported capacity benchmark; retry live research.')
    return {'result':{'options':valid[:1]},'sources':list(S.sources)}
   try:
-   saved=cached('capacity_snapshot_v54',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
+   saved=cached('capacity_snapshot_v551',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
   except Exception as e:st.error(str(e))
  options=[];local_benchmark=False
  for item in (S.done.get('capacity_suggestion',{}).get('options',[]) if (p,u)==(S.project,S.unit) else []):
@@ -284,12 +299,18 @@ elif S.step==2:
   rr=research('greenfield commercial manufacturing process technology alternatives equipment efficiency technical review')
   rr=sorted(rr,key=lambda r: (not bool(re.search(r'process|equipment|manufactur|processing|conversion',r['text'],re.I)), r['id']))
   if not rr:raise RuntimeError('No engineering sources retrieved. Check search diagnostics and retry.')
-  result=ask(f'For {S.project} at {S.site} and {S.capacity} {S.unit}/year, give at most two routes and up to three stage comparisons. Prioritize commercial applicability, equipment, resource demand and trade-offs. Keep individual entries concise. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations, quote (an exact uninterrupted excerpt from the supplied source), and source_ids. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Use the same technology names in route technology_choices and in comparisons. Include a route only if useful process stages can be stated. Return routes array with name, technology_choices list, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, conceptual_controls list, resource_requirements list (key energy, water or gas; value as original intensity; unit such as kWh/{S.unit}, exact quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
-  return {'routes':[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')], 'stages':items(result,'stages'), 'risks':items(result,'risks')}
+  from technology import fallback_process_options
+  try:
+   result=ask(f'For {S.project} at {S.site} and {S.capacity} {S.unit}/year, give at most two routes and up to three stage comparisons. Prioritize commercial applicability, equipment, resource demand and trade-offs. Keep individual entries concise. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations, quote (an exact uninterrupted excerpt from the supplied source), and source_ids. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Use the same technology names in route technology_choices and in comparisons. Include a route only if useful process stages can be stated. Return routes array with name, technology_choices list, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, conceptual_controls list, resource_requirements list (key energy, water or gas; value as original intensity; unit such as kWh/{S.unit}, exact quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
+  except RuntimeError as exc:
+   S['engineering_v55_error']=str(exc);result={}
+  routes=[r for r in items(result,'routes') if isinstance(r.get('name'),str) and r['name'].strip()]
+  if not routes:routes=fallback_process_options(S.project,rr)
+  return {'routes':routes,'stages':items(result,'stages'),'risks':items(result,'risks')}
  if not S.get('engineering_attempted'):
-  S.engineering_attempted=True;S.pop('engineering_v2_error',None)
+  S.engineering_attempted=True;S.pop('engineering_v55_error',None)
   run_once('engineering_v55',engineering)
- if S.get('engineering_v2_error'):st.error(S['engineering_v2_error'])
+ if S.get('engineering_v55_error'):st.error(S['engineering_v55_error'])
  result=S.done.get('engineering_v55',{});routes=[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')]
  from technology import normalize_comparisons
  comparisons=normalize_comparisons(result,[row['id'] for row in S.sources])
@@ -385,6 +406,17 @@ elif S.step==3:
  active_units=legacy_units if S.get('case') in cases else units
  table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence'),'Basis':proposed.get(k,{}).get('basis',''),'Reference':'; '.join(proposed.get(k,{}).get('links',[]))} for k,u in active_units.items()];st.dataframe(pd.DataFrame(table),hide_index=True)
  missing=[k for k in active_units if k not in proposed]
+ lending=next((ref for ref in references if 'lending_benchmark' in ref),None)
+ if lending and 'interest' in missing and S.get('case') not in cases:
+  with st.expander('Oman lending reference'):
+   benchmark=lending['lending_benchmark']
+   st.write(f"{benchmark['rate']:.2%} average rial lending rate, {benchmark['period']}. Confirm the credit spread and term for the project.")
+   st.markdown(f"[Oman Data Portal]({lending['url']})")
+   if st.button('Use as a preliminary debt-interest assumption'):
+    S.done.setdefault('additional_cost_evidence',{})['interest']={
+     'value':benchmark['rate'],'status':'Engineering estimate — adopted market lending reference',
+     'basis':lending['condition'],'links':[lending['url']]}
+    st.rerun()
  if missing and st.button('Generate preliminary AI scenario assumptions for missing inputs'):
   from scenario import proposals
   try:

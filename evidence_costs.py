@@ -17,7 +17,9 @@ MONEY = {'OMR': r'(?:OMR|RO|Omani\s+rials?)', 'baisa': r'(?:baisa|baiza|bz)'}
 
 
 def canonical(unit):
-    return str(unit).strip().replace('³','3').replace(' ','').casefold()
+    compact=str(unit).strip().replace('³','3').replace(' ','').casefold()
+    aliases={'tonnes':'tonne','metrictonnes':'tonne','metrictonne':'tonne','yr':'year'}
+    return '/'.join(aliases.get(part,part) for part in compact.split('/'))
 
 
 def quote_number(quote, value, unit):
@@ -105,3 +107,66 @@ def engineering_equipment(cost, capacity, exponent, target_capacity, method_sour
             'basis':f"{cost['value']:g} OMR × ({target_capacity:g}/{capacity['value']:g})^{exponent['value']:g} × {index_ratio:g}. Retains source price-year basis unless separately indexed.",
             'quote':' | '.join(x['quote'] for x in (cost,capacity,exponent)),
             'links':list(dict.fromkeys(sum((x['links'] for x in (cost,capacity,exponent)),[])+method_sources+[SCALING_METHOD]))}
+
+
+RATIO_FIELDS = {
+    'price': ('OMR/year','product/year',r'\b(?:sales revenue|net sales|turnover)\b',r'\b(?:sales volume|volume sold|sold|shipments)\b'),
+    'utilization': ('product/year','product/year',r'\b(?:actual production|actual output|produced|production volume)\b',r'\b(?:nameplate|installed capacity|annual capacity|production capacity)\b'),
+    'tariff': ('OMR/year','kWh/year',r'\b(?:electricity bill|electricity cost|power cost)\b',r'\b(?:consumption|consumed|electricity use)\b'),
+}
+
+
+def scoped_ratio(key, spec, product_unit, normalize_item):
+    """Calculate a published ratio only from explicitly compatible, cited annual data."""
+    if not isinstance(spec,dict) or spec.get('same_scope') is not True:
+        return None
+    period=spec.get('period')
+    if not isinstance(period,str) or not re.fullmatch(r'(?:19|20)\d{2}',period):
+        return None
+    first, second, lhs, rhs=RATIO_FIELDS[key]
+    numerator=normalize_item(spec.get('numerator'),first.replace('product',product_unit))
+    denominator=normalize_item(spec.get('denominator'),second.replace('product',product_unit))
+    if not numerator or not denominator or denominator['value']<=0:
+        return None
+    quotes=[item['quote'] for item in (numerator,denominator)]
+    links=sorted(set(numerator['links']) & set(denominator['links']))
+    if not links or any(period not in q for q in quotes) or not re.search(lhs,quotes[0],re.I) or not re.search(rhs,quotes[1],re.I):
+        return None
+    value=numerator['value']/denominator['value']
+    if key=='utilization' and not 0<value<=1:return None
+    return {'value':value,'status':'Engineering estimate — ratio of published observations',
+            'basis':f"{period}, {numerator['value']:g} {first.replace('product',product_unit)} ÷ {denominator['value']:g} {second.replace('product',product_unit)}. Comparable figure from the cited source. Confirm applicability.",
+            'quote':' | '.join(quotes),'links':links}
+
+
+def capacity_from_excerpt(project, target_unit, records):
+    """Recover a documented mass nameplate benchmark when AI extraction is unavailable."""
+    from assessment_tools import local_capacity_source
+
+    if canonical(target_unit) not in ('tonne','tonnes','t'):
+        return None
+    def terms(value):
+        return set(re.findall(r'[a-z]{3,}',value.casefold().replace('aluminum','aluminium')))
+    keywords=terms(project)-{'oman','plant','project','production','manufacture','manufacturing','industrial'}
+    if not keywords:
+        return None
+    matches=[]
+    for row in records:
+        coverage=len(keywords & terms(row['title']+' '+row['text']))
+        if coverage<min(2,len(keywords)):
+            continue
+        for sentence in re.split(r'(?<=[.!?])\s+',row['text']):
+            if not re.search(r'\bcapacity\b',sentence,re.I):
+                continue
+            annual=re.search(r'\b(?:annual|annually|per annum|per year)\b|/(?:yr|year)\b',sentence,re.I)
+            if not annual:
+                continue
+            number=re.search(rf'\bcapacity\b[^.;0-9]{{0,25}}({NUMBER})\s*(?:metric\s+)?(?:tonnes?|MT|t)\b',sentence,re.I)
+            if not number:
+                continue
+            local=local_capacity_source(row)
+            matches.append((not local,-coverage,row['id'],{
+                'value':float(number[1].replace(',','')),'quote':sentence.strip(),
+                'basis':'Published annual nameplate output for the cited comparator. Confirm product mix, market and scale before adopting.',
+                'source_ids':[row['id']],'local':local}))
+    return min(matches,key=lambda row:row[:3])[3] if matches else None

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from datetime import datetime, timezone
 from html import unescape
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
 import re
 import os
@@ -46,8 +47,73 @@ def _web(q):
             errors.append(str(exc))
     raise RuntimeError('; '.join(errors) or 'No search results returned')
 
+class OfficialPage(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts=[]
+        self.blocks=[]
+        self.hidden=0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {'script','style','nav'}:self.hidden+=1
+        if tag in {'p','li','tr','h2','h3'} and not self.hidden:self.flush()
+
+    def handle_endtag(self, tag):
+        if tag in {'script','style','nav'} and self.hidden:self.hidden-=1
+        if tag in {'p','li','tr','h2','h3'} and not self.hidden:self.flush()
+
+    def handle_data(self, data):
+        if not self.hidden:self.parts.append(data)
+
+    def flush(self):
+        text=' '.join(' '.join(self.parts).split())
+        if 55<=len(text)<=1000:self.blocks.append(text)
+        self.parts=[]
+
+
+OFFICIAL_HOSTS={'madayn.om','opaz.gov.om','investoman.om','fm.gov.om','apsr.om','cbo.gov.om','data.gov.om'}
+
+
+def official_url(url):
+    try:
+        parsed=urlsplit(url)
+        return (parsed.scheme=='https' and not parsed.username and not parsed.password and
+                parsed.port in (None,443) and (parsed.hostname or '').removeprefix('www.') in OFFICIAL_HOSTS)
+    except (TypeError,ValueError):
+        return False
+
+
+def official_excerpt(row,query):
+    if not official_url(row['url']):return []
+    try:
+        with requests.get(row['url'],stream=True,timeout=(3,5),allow_redirects=False) as response:
+            if response.status_code!=200 or 'text/html' not in response.headers.get('Content-Type','').lower():
+                return []
+            content=bytearray()
+            for chunk in response.iter_content(8192):
+                content.extend(chunk)
+                if len(content)>=220000:break
+            parser=OfficialPage()
+            parser.feed(content.decode(response.encoding or 'utf-8',errors='replace'))
+            parser.close()
+            parser.flush()
+    except (requests.RequestException,UnicodeError,ValueError,LookupError):
+        return []
+    generic={'oman','industrial','project','plant','capacity','manufacturing','production','official'}
+    target=set(re.findall(r'[a-z]{4,}',query.casefold()))-generic
+    def rank(block):
+        matched=target & set(re.findall(r'[a-z]{4,}',block.casefold()))
+        return (-len(matched),not bool(re.search(r'\d',block)),len(block))
+    blocks=sorted({block for block in parser.blocks if target & set(re.findall(r'[a-z]{4,}',block.casefold()))},key=rank)
+    return [{**row,'text':block,'kind':'Official page excerpt'} for block in blocks[:2]]
+
+
 def web(q):
-    return cached('web_query', ' '.join(q.casefold().split()), lambda: _web(q))
+    def run():
+        rows=_web(q)
+        records=next((official_excerpt(row,q) for row in rows if official_url(row['url'])),[])
+        return rows+records
+    return cached('web_query_v551', ' '.join(q.casefold().split()), run)
 
 def scholarly(q):
     response = _get('https://api.openalex.org/works', params={
@@ -124,7 +190,7 @@ def _collect(project, extra='', deep=False):
         asks_finance=bool(re.search(r'cost|investment|tariff|price|benchmark',extra,re.I))
         return (-len(terms & words), not official,
                 not ((asks_capacity and capacity_fact) or (asks_finance and financial_fact)),
-                row['url'],row['text'])
+                row['kind']!='Official page excerpt',row['url'],row['text'])
     for record in sorted(out, key=priority):
         key = (record['url'], ' '.join(record['text'].casefold().split()))
         if key not in seen:

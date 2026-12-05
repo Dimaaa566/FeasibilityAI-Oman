@@ -45,3 +45,45 @@ def test_site_availability_is_partial_until_project_scale_is_evidenced():
     assert report['criteria']['Energy']['status']=='constraint'
     assert report['criteria']['Energy']['source_ids']==[1]
     assert not report['eligible']
+
+
+def test_derived_price_requires_same_period_product_scope_and_cited_source():
+    from evidence_costs import scoped_ratio
+
+    numerator={'value':24000000,'unit':'OMR/year','quote':'In 2025 net sales were OMR 24 million per year.'}
+    denominator={'value':30000,'unit':'tonne/year','quote':'In 2025 sales volume was 30,000 tonnes per year.'}
+    spec={'same_scope':True,'period':'2025','numerator':numerator,'denominator':denominator}
+    validate=lambda item,target:normalize_observation(item,target,SOURCE)
+    assert scoped_ratio('price',spec,'tonne',validate)['value']==800
+    assert not scoped_ratio('price',{**spec,'period':'2024'},'tonne',validate)
+    assert not scoped_ratio('price',{**spec,'same_scope':False},'tonne',validate)
+
+
+def test_capacity_fallback_requires_comparable_product_and_explicit_annual_capacity():
+    from evidence_costs import capacity_from_excerpt
+    rows=[{'id':1,'title':'Aluminium profile extrusion in Oman','url':'https://example.org/rusayl',
+           'text':'The installed annual production capacity is 36,000 MT.'}]
+    assert capacity_from_excerpt('Aluminium profile extrusion','tonne',rows)['value']==36000
+    assert capacity_from_excerpt('Paper corrugated cartons','tonne',rows) is None
+    assert not capacity_from_excerpt('Aluminium profile extrusion','barrels',rows)
+    rows[0]['text']='The factory has capacity for 36,000 tonnes of inventory.'
+    assert not capacity_from_excerpt('Aluminium profile extrusion','tonne',rows)
+
+
+def test_engineering_fallback_keeps_quoted_equipment_comparison_provisional():
+    from technology import fallback_process_options
+    quote='The aluminium extrusion manufacturing process uses heated billets and extrusion presses.'
+    rows=[{'id':1,'title':'Aluminium profile extrusion in Oman','text':quote}]
+    found=fallback_process_options('Aluminium profile extrusion',rows)
+    assert found[0]['quote']==quote and found[0]['equipment']==[]
+    assert found[0]['technology_choices']==[]
+    assert not fallback_process_options('Corrugated cardboard boxes',rows)
+
+
+def test_official_retrieval_scope_excludes_other_hosts_and_credentials():
+    from research import official_url
+    assert official_url('https://www.apsr.om/public/tariffs')
+    assert not official_url('https://apsr.om.example.com/tariffs')
+    assert not official_url('https://user:secret@apsr.om/tariffs')
+    assert not official_url('http://apsr.om/tariffs')
+    assert not official_url('https://apsr.om:444/tariffs')

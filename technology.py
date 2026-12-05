@@ -21,3 +21,33 @@ def normalize_comparisons(payload, source_ids):
             rows.append({'Stage': name, **{field.replace('_', ' ').title(): option.get(field)
                 for field in REQUIRED_FIELDS if field != 'source_ids'}, 'Source IDs': ids})
     return rows
+
+
+def fallback_process_options(project, records):
+    """Use explicit source mentions for a provisional route reference when AI returns no routes."""
+    import re
+
+    def words(text):
+        return set(re.findall(r'[a-z]{3,}',text.casefold().replace('aluminum','aluminium')))
+    project_terms=words(project)-{'production','plant','manufacture','manufacturing','project','industrial','oman'}
+    if not project_terms:return []
+    process_pattern=r'\b(?:process (?:uses|consists|includes|involves)|manufacturing process|production process|equipment|machinery|production line|processing line)\b'
+    rows=[]
+    for item in records:
+        title=item.get('title','')
+        for quote in re.split(r'(?<=[.!?])\s+',item.get('text','')):
+            hit=len(project_terms & words(title+' '+quote))
+            if hit<min(2,len(project_terms)) or len(quote)<40 or not re.search(process_pattern,quote,re.I):
+                continue
+            if not re.search(r'\b(?:heated|pressed|processed|converted|formed|sized|extruded|coated|dried|bonded|passes|machines?|presses|kiln|oven|mixer|line)\b',quote,re.I):
+                continue
+            rows.append((-hit,item['id'],quote.strip(),title))
+    result=[]
+    for _,source_id,quote,title in sorted(rows):
+        if source_id in {row['source_ids'][0] for row in result}:continue
+        result.append({'name':('Provisional comparator: '+title)[:130],'quote':quote,'source_ids':[source_id],
+                       'basis':'This excerpt describes a comparable process or equipment item. Review its applicability before use.',
+                       'limitations':'Detailed process sequence, scale, material and utility balances remain unverified.',
+                       'equipment':[],'process_blocks':[],'technology_choices':[]})
+        if len(result)==2:break
+    return result
