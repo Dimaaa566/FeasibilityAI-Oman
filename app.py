@@ -1,7 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
-from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, scale_cost, stress, validate_not_applicable, what_if
+from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
 from printable import render_report
@@ -103,6 +103,11 @@ def extract(keys,records=None,benchmark_sink=None):
   out[k]={'value':v,'basis':str(item.get('basis','')),'quote':q,'links':[r['url'] for r in rs],'status':'Excerpt matched — unit and applicability require review'}
  return out
 
+def investment_comparisons():
+ rows=register_benchmarks(S.project,references)
+ rows.extend(S.done.get('investment_v542',{}).get('_benchmarks',[]))
+ return list({(row['Value'],row['Currency'],tuple(row['References'])):row for row in rows}.values())
+
 def run_once(key,fn):
  def build():
   result=fn()
@@ -138,7 +143,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.4.2 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.4.3 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -338,7 +343,8 @@ elif S.step==3:
     except Exception as exc:st.warning('Investment extraction unavailable: '+str(exc))
   return {**out,'_benchmarks':benchmarks}
  proposed=dict(run_once('investment_v542',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
- benchmarks=proposed.pop('_benchmarks',[])
+ proposed.pop('_benchmarks',None)
+ benchmarks=investment_comparisons()
  if benchmarks:
   with st.expander('Published project-wide investment comparisons'):
    st.caption('Use these comparisons to check scope and order of magnitude. They are separate from approved financial inputs.')
@@ -504,7 +510,7 @@ else:
    else:alternatives.append({'site':site,'missing':[k for k in sitekeys if k not in vals],'evidence':vals})
   S.done['alternatives']=alternatives
  for r in S.done.get('alternatives',[]):st.write(r)
- report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'published_investment_benchmarks':S.done.get('investment_v542',{}).get('_benchmarks',[]),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)

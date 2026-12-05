@@ -103,3 +103,21 @@ def validate_not_applicable(approved):
         if record.get('status') == 'User scenario assumption — not applicable' and driver_value != 0:
             violations.append(f'{field} can be marked N/A only when {driver} is explicitly zero.')
     return violations
+
+
+def register_benchmarks(project, references):
+    """Return clearly scoped public comparisons and preserve the original values."""
+    import re
+
+    description = ' '.join(re.findall(r'[a-z0-9]+',project.casefold()))
+    padded = f' {description} '
+    results = []
+    for reference in references:
+        item = reference.get('investment_benchmark')
+        if not item:
+            continue
+        if any(all(f' {term} ' in padded for term in group) for group in item['aliases']):
+            results.append({'Benchmark':reference['topic'],'Value':item['value'],
+                            'Currency':item['currency'],'Scope':item['scope'],
+                            'References':[reference['url']]})
+    return results
