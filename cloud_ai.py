@@ -9,11 +9,15 @@ from cache_store import cached
 
 
 def configuration():
-    try:
-        import streamlit as st
-        get = lambda key, default='': st.secrets.get(key, os.getenv(key, default))
-    except Exception:
-        get = lambda key, default='': os.getenv(key, default)
+    def get(key, default=''):
+        value = os.getenv(key)
+        if value:
+            return value
+        try:
+            import streamlit as st
+            return st.secrets.get(key, default)
+        except Exception:
+            return default
     return (get('AI_API_KEY'), get('AI_MODEL', 'llama-3.3-70b-versatile'),
             get('AI_BASE_URL', 'https://api.groq.com/openai/v1'))
 
