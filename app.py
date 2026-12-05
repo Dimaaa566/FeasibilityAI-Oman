@@ -473,6 +473,10 @@ elif S.step==3:
                   'basis':'11 kV assumed for screening. '+electricity['condition'],'links':[electricity['url']],
                   'low':min(rates.values()),'high':max(rates.values()),
                   'range_basis':'Spread across connection voltages in the published flat schedule.'}
+  if 'byproduct' in missing:
+   seed['byproduct']={'value':0.0,'status':'Hypothetical screening assumption — unconfirmed revenue excluded',
+                     'basis':'No revenue credited until a saleable by-product, quantity and offtake terms are supported. Disposal or handling costs still require a separate estimate.',
+                     'links':[]}
   remaining=[key for key in missing if key not in seed]
   expected={key:units[key].replace('unit',S.unit) for key in remaining}
   additions=dict(previous.get('recipes',{}))
