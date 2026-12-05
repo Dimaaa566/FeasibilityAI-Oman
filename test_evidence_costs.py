@@ -99,6 +99,9 @@ def test_usd_conversion_and_cited_trade_price():
     assert abs(offers[0]['value'] - 356.79) < .01
     assert offers[0]['links'] == [url, CBO_PEG]
     assert not export_price_comparisons('Aluminium profile extrusion', 'tonne', [row])
+    unrelated = {'url': url.replace('481910','760120'),
+                 'text': 'Oman exports of Unwrought aluminium alloys was $1,234.56K and quantity 890,000Kg.'}
+    assert not export_price_comparisons('Aluminium profile extrusion', 'tonne', [unrelated])
     assert not export_price_comparisons('Corrugated packaging', 'tonne', [{**row,'url':url.replace('Exports','Imports')}])
     evidence = normalize_observation({'value':2600.8,'unit':'USD/tonne','quote':'Price is 2600.8 USD per tonne.'},
                                      'OMR/tonne', [{'url':url}])

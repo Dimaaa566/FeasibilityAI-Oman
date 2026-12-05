@@ -205,7 +205,9 @@ def export_price_comparisons(project, target_unit, records):
         return []
     def terms(text):
         generic={'oman','manufacturing','manufacture','plant','project','production','process','industrial'}
-        return {word.rstrip('s') for word in re.findall(r'[a-z]{3,}',text.casefold().replace('aluminum','aluminium'))}-generic
+        equivalent={'cardboard':'paper','paperboard':'paper'}
+        words=re.findall(r'[a-z]{3,}',text.casefold().replace('aluminum','aluminium'))
+        return {equivalent.get(word,word.rstrip('s')) for word in words}-generic
 
     product_terms=terms(project)
     matches={}
@@ -223,7 +225,7 @@ def export_price_comparisons(project, target_unit, records):
         period,code=path.groups()
         product,usd_thousand,kg=quote.groups()
         overlap=product_terms & terms(product)
-        if len(overlap)<2 and not any(len(term)>=9 for term in overlap):
+        if len(overlap)<2:
             continue
         value=float(usd_thousand.replace(',',''))
         quantity=float(kg.replace(',',''))

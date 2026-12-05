@@ -172,7 +172,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.5.2 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.5.3 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -430,6 +430,20 @@ elif S.step==3:
     S.done.setdefault('additional_cost_evidence',{})['interest']={
      'value':benchmark['rate'],'status':'Engineering estimate — adopted market lending reference',
      'basis':lending['condition'],'links':[lending['url']]}
+    st.rerun()
+ electricity=next((ref for ref in references if 'electricity_flat_tariff' in ref),None)
+ if electricity and 'tariff' in missing and S.get('case') not in cases:
+  with st.expander('Nama Supply electricity tariff reference'):
+   st.write(electricity['condition'])
+   st.markdown(f"[Published tariff schedule]({electricity['url']})")
+   rates=electricity['electricity_flat_tariff']
+   voltage=st.selectbox('Preliminary grid connection voltage',list(rates),index=None)
+   if voltage:
+    st.write(f"{rates[voltage]:.3f} OMR/kWh at {voltage}.")
+   if st.button('Use published flat tariff for the selected voltage',disabled=voltage is None):
+    S.done.setdefault('additional_cost_evidence',{})['tariff']={
+      'value':rates[voltage],'status':'Engineering estimate — adopted published tariff for assumed voltage',
+      'basis':f"{voltage} assumed. {electricity['condition']}",'links':[electricity['url']]}
     st.rerun()
  if missing and st.button('Generate preliminary AI scenario assumptions for missing inputs'):
   from scenario import proposals
