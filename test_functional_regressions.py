@@ -89,3 +89,30 @@ def test_nested_location_alias_schema():
     result=evaluate('Special Economic Zone at Duqm',normalize_assessment(payload,'Special Economic Zone at Duqm'),[r])
     assert result['criteria']['Energy']['score']==10
     assert result['criteria']['Water']['diagnostic']=='Criterion absent from AI response'
+
+
+def test_json_mode_retries_provider_schema_error_without_accepting_unvalidated_json(monkeypatch):
+    import cloud_ai
+
+    class Response:
+        def __init__(self, status, data):
+            self.status_code = status
+            self.ok = status == 200
+            self.data = data
+
+        def json(self):
+            return self.data
+
+    requests = []
+
+    def post(*args, **kwargs):
+        requests.append(dict(kwargs['json']))
+        if len(requests) == 1:
+            return Response(400, {'error': {'code': 'json_validate_failed'}})
+        return Response(200, {'choices': [{'message': {'content': '{"ok": true}'}}]})
+
+    monkeypatch.setattr(cloud_ai, 'configuration', lambda: ('key', 'model', 'https://example.test/v1'))
+    monkeypatch.setattr(cloud_ai.requests, 'post', post)
+    assert cloud_ai.parse_object(cloud_ai._complete_uncached('Return a JSON object.', True)) == {'ok': True}
+    assert 'response_format' in requests[0]
+    assert 'response_format' not in requests[1]

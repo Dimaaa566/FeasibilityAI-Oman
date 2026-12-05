@@ -61,7 +61,18 @@ def _complete_uncached(prompt, json_mode=False):
             time.sleep(2 ** attempt)
             continue
         if not response.ok:
-            raise RuntimeError(f'Cloud AI request failed (HTTP {response.status_code}). Check model, credentials, or provider quota.')
+            error_code = None
+            if response.status_code == 400 and json_mode:
+                try:
+                    error_code = response.json().get('error', {}).get('code')
+                except (AttributeError, ValueError):
+                    pass
+                if error_code == 'json_validate_failed' and 'response_format' in payload and attempt < 2:
+                    # Keep the same model and require a valid object after the retry.
+                    payload.pop('response_format')
+                    continue
+            detail = ' The provider could not generate a valid JSON object.' if error_code == 'json_validate_failed' else ''
+            raise RuntimeError(f'Cloud AI request failed (HTTP {response.status_code}).{detail}')
         try:
             content = response.json()['choices'][0]['message']['content']
             if not isinstance(content, str) or not content.strip():
