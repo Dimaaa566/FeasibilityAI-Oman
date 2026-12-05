@@ -1,6 +1,7 @@
 """Evidence-constrained location discovery and preliminary site scoring."""
 import json
 import re
+from urllib.parse import urlsplit
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from datetime import datetime, timezone
@@ -113,7 +114,7 @@ def _criterion_map(assessment):
         return {norm(x.get('criterion', x.get('name', x.get('factor','')))): x for x in raw if isinstance(x, dict)}
     return {norm(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
 
-def evaluate(name, assessment, rows):
+def evaluate(name, assessment, rows, require_resource_scale=False):
     site_rows = [r for r in rows if matches(name, r)]
     byid = {str(r.get('id')): r for r in site_rows}
     submitted = _criterion_map(assessment); criteria = {}; total = coverage = 0
@@ -138,11 +139,16 @@ def evaluate(name, assessment, rows):
             reason = 'Criterion absent from AI response' if not item else 'Unrecognized or unknown AI status: ' + str(item.get('status', item.get('rating','missing')))
         elif not cited:
             status = 'unknown'; reason = 'No matching site-specific source and verbatim excerpt'
+        if (require_resource_scale and cited and status=='supported'
+                and criterion in ('Feedstock','Energy','Water')
+                and not re.search(r'\d[\d,.]*\s*(?:metric\s+)?(?:tonnes?|kg|m[³3]|kwh|mwh|mw|kw|litres?|liters?|gallons?)(?![a-z])',quote,re.I)):
+            status='constraint'
+            reason='The excerpt confirms availability but does not establish capacity at the proposed scale.'
         score = {'supported': 10, 'constraint': 5, 'unsuitable': 0}.get(status)
         if score is not None: total += weight * score / 100; coverage += weight
         criteria[criterion] = {'status': status, 'score': score, 'quote': quote if cited else '',
             'source_ids': [cited['id']] if cited else [],
-            'basis': str(item.get('basis', '')) if cited else reason or 'No matching site-specific evidence',
+            'basis': (' '.join(filter(None,[str(item.get('basis','')),reason])) if cited else reason or 'No matching site-specific evidence'),
             'diagnostic': reason if not cited else ''}
     critical = ('Feedstock', 'Energy', 'Water', 'Environment and safety')
     eligible = coverage >= 75 and all(criteria[k]['status'] == 'supported' for k in critical) and not any(x['status'] == 'unsuitable' for x in criteria.values())
@@ -176,25 +182,30 @@ def assess(project, capacity, unit, sources):
         for record in discovery:
             for name in re.findall(pattern, record.get('title', '') + ' ' + record.get('text', '')):
                 if is_geographic_site(name, record) and norm(name) not in [norm(x) for x in names]: names.append(name)
-    names = names[:5]
+    names = names[:4]
     if not names: return {'sites': [], 'errors': errors + ['No individually named geographic industrial site found; project names were excluded.']}
     targeted_queries = []
     for name in names:
-        targeted_queries.extend([f'{name} Oman {project} electricity water feedstock utilities',
+        targeted_queries.extend([f'{name} {project} feedstock supply electricity water capacity',
             f'{name} Oman industrial land port logistics incentives environmental permits'])
     targeted, errs = search(targeted_queries); errors.extend(errs)
     register(targeted, sources)
     allrows = list({r['id']: r for r in sources if r.get('text')}.values())
-    relevant_by_site = {name: [r for r in allrows if matches(name, r)][:12] for name in names}
+    def priority(row):
+        text=row.get('title','')+' '+row.get('text','')
+        domains=('madayn.om','opaz.gov.om','apsr.om','investoman.om')
+        words=re.findall(r'\b(feedstock|electricity|water|utility|land|port|capacity|incentive|permit)\b',text,re.I)
+        return (not any((urlsplit(row.get('url','')).hostname or '').removeprefix('www.')==domain for domain in domains),-len(set(words)),row['id'])
+    relevant_by_site={name:sorted((r for r in allrows if matches(name,r)),key=priority)[:12] for name in names}
     combined = list({r['id']: r for rows in relevant_by_site.values() for r in rows[:4]}.values())
     try:
-        batch = ai(f'Assess each individual site {names} for {project} at {capacity} {unit}/year. Return exactly this JSON structure: {{\"sites\": [{{\"name\": \"EXACT SITE NAME\", \"criteria\": {{\"Energy\": {{\"status\": \"supported\", \"source_id\": 1, \"quote\": \"verbatim excerpt\", \"basis\": \"explanation\"}}}}}}]}}. Example structure only, not evidence. Include every site and each criterion keyed by {list(WEIGHTS)}. For each criterion provide status (supported, constraint, unsuitable, unknown), one source_id, exact verbatim quote from that source, and a concise evidence basis. Assess only what the evidence says; unknown otherwise.', combined)
+        batch = ai(f'Assess each individual site {names} for {project} at {capacity} {unit}/year. Return exactly this JSON structure: {{\"sites\": [{{\"name\": \"EXACT SITE NAME\", \"criteria\": {{\"Energy\": {{\"status\": \"supported\", \"source_id\": 1, \"quote\": \"verbatim excerpt\", \"basis\": \"explanation\"}}}}}}]}}. Example structure only, not evidence. Include every site and each criterion keyed by {list(WEIGHTS)}. For each criterion provide status (supported, constraint, unsuitable, unknown), one source_id, exact verbatim quote from that source, and a concise evidence basis. Separate general availability from capacity suitable for this project. Evidence for a utility connection, tariff alone, or nearby resource without an applicable quantity is a constraint. Use unknown for absent evidence.', combined)
     except Exception as exc:
         errors.append('Assessment AI: ' + str(exc)); batch = {}
     sites = []
     for name in names:
         relevant = relevant_by_site[name]
-        site = evaluate(name, normalize_assessment(batch, name), relevant)
+        site = evaluate(name, normalize_assessment(batch, name), relevant, require_resource_scale=True)
         if not site['coverage'] and relevant:
             errors.append(f'{name}: no criterion passed source/quote validation; see retained evidence.')
         site['candidate_sources'] = [r['id'] for r in relevant[:8]]

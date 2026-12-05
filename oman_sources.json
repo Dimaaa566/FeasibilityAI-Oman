@@ -65,5 +65,10 @@
       "currency": "OMR",
       "scope": "ACME green hydrogen and ammonia downstream phases 2 and 3 together. Each phase is reported at 400,000 tonnes/year of green ammonia. The total covers both phases and products."
     }
+  },
+  {
+    "topic": "Industrial electricity cost-reflective tariff methodology",
+    "url": "https://www.apsr.om/downloadsdocs/CRT_Customer_Guide%28ENG%29.pdf",
+    "condition": "APSR guide. Identify the correct billing period, customer category, connection level and load profile. Include bulk energy, applicable transmission and distribution charges, and account charges when estimating the effective rate."
   }
 ]

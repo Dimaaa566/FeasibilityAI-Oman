@@ -1,6 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
+from evidence_costs import engineering_equipment, equipment_only, normalize_observation
 from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
@@ -77,17 +78,23 @@ def number(item,k):
  if k=='hours' and v>8760:return None
  if k=='years' and v>100:return None
  return float(v)
+def observation_sources(item,records):
+ supplied={row['id'] for row in records}
+ return [row for row in evidence(item) if row['id'] in supplied]
+
 def extract(keys,records=None,benchmark_sink=None):
+ records=S.sources if records is None else records
  benchmark_prompt=''
  if benchmark_sink is not None:
-  benchmark_prompt=' Also return published_benchmarks as a list of comparable project-wide costs in their original currency. Each item has label, value, unit, scope, quote, source_ids. Do not use whole-project costs as individual equipment costs.'
- result=ask(f'Project {S.project}; annual capacity {S.capacity} {S.unit}; site {S.site}; route {S.route}. Extract parameters { {k:units[k].replace("unit",S.unit) if units[k]!="fraction" else "fraction" for k in keys} }. Return mapping key to {{"value":number or null,"quote":"exact source excerpt including value and unit","source_ids":[1],"basis":"applicability and conversion"}}. Accept only directly quoted target units or explicit percentage conversion. Exclude other currencies, whole-project investment from equipment cost, mismatched years and scopes, and values quoted for a different product. Return basis with project scale, cost year and units where reported. Zero only if the excerpt explicitly establishes zero. Include the exact quote.'+benchmark_prompt,records)
+  benchmark_prompt=' Also return published_benchmarks as a list of comparable project-wide costs in their original currency. Each item has label, value, unit, scope, quote, source_ids. Do not use whole-project costs as individual equipment costs. If an applicable reference reports equipment-only cost, equivalent route capacity and a published equipment exponent, return equipment_scaling with comparable_scope true and cost, capacity, exponent as separately quoted observations. Exponent unit scaling exponent. Otherwise omit the scaling object.'
+ targets={key:units[key].replace('/unit','/'+S.unit).replace('units/year',S.unit+'/year') for key in keys}
+ result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Allowed compatible conversions: OMR or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt,records)
  if benchmark_sink is not None:
   for item in items(result,'published_benchmarks'):
    value=item.get('value')
    quote=str(item.get('quote',''))
    unit=str(item.get('unit','')).upper()
-   sources=evidence(item)
+   sources=observation_sources(item,records)
    if (not isinstance(value,bool) and isinstance(value,(int,float)) and math.isfinite(value)
        and value>0 and unit in {'OMR','USD','EUR'} and sources and numeric_quote(value,quote)
        and re.search(r'\b'+unit+r'\b',quote,re.I)):
@@ -96,23 +103,34 @@ def extract(keys,records=None,benchmark_sink=None):
      'References':[source['url'] for source in sources]})
  out={}
  for k in keys:
-  item=result.get(k,{});v=number(item,k)
-  if v is None:continue
-  rs=evidence(item);q=str(item.get('quote',''))
-  if not rs or not numeric_quote(v,q,units[k]=='fraction'):continue
-  out[k]={'value':v,'basis':str(item.get('basis','')),'quote':q,'links':[r['url'] for r in rs],'status':'Excerpt matched — unit and applicability require review'}
+  item=result.get(k,{})
+  if not isinstance(item,dict):continue
+  normalized=normalize_observation(item,targets[k],observation_sources(item,records))
+  if k=='equipment' and not equipment_only(item.get('quote','')):continue
+  if normalized and number(normalized,k) is not None:
+   out[k]=normalized
+ if benchmark_sink is not None and 'equipment' in keys and 'equipment' not in out:
+  example=result.get('equipment_scaling')
+  if isinstance(example,dict) and example.get('comparable_scope') is True:
+   inputs=[]
+   for field,target in [('cost','OMR'),('capacity',S.unit+'/year'),('exponent','scaling exponent')]:
+    item=example.get(field,{})
+    inputs.append(normalize_observation(item,target,observation_sources(item,records)))
+   if all(inputs):
+    estimate=engineering_equipment(*inputs,S.capacity,[SCALING_METHOD])
+    if estimate:out['equipment']=estimate
  return out
 
 def investment_comparisons():
  rows=register_benchmarks(S.project,references)
- rows.extend(S.done.get('investment_v542',{}).get('_benchmarks',[]))
+ rows.extend(S.done.get('investment_v55',{}).get('_benchmarks',[]))
  return list({(row['Value'],row['Currency'],tuple(row['References'])):row for row in rows}.values())
 
 def run_once(key,fn):
  def build():
   result=fn()
-  if key=='engineering_v2' and not result.get('routes'):raise RuntimeError('No process route proposed; retry after checking search diagnostics.')
-  if key=='locations_v44' and not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
+  if key=='engineering_v55' and not result.get('routes'):raise RuntimeError('No process route proposed; retry after checking search diagnostics.')
+  if key=='locations_v55' and not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
   return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
   try:
@@ -120,7 +138,7 @@ def run_once(key,fn):
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
   except Exception as e:
    S[key+'_error']=str(e)
-   if key!='engineering_v2':st.error('Research/AI request failed: '+str(e))
+   if key!='engineering_v55':st.error('Research/AI request failed: '+str(e))
  return S.done.get(key)
 def metrics(a):
  try:return calculate(a)
@@ -130,6 +148,8 @@ def verdict(m):
  if S.get('case') in cases:return 'ILLUSTRATIVE CASE — NOT MARKET VALIDATED','warning'
  if any('scenario' in str(v.get('status','')).lower() for v in S.basis.values()):return 'UNVERIFIED SCENARIO — NOT A MARKET FEASIBILITY VERDICT','warning'
  if not S.get('location_supported') or not S.get('route_supported'):return 'PROVISIONAL SITE OR ROUTE — REVIEW REQUIRED','warning'
+ if any('Engineering estimate' in str(v.get('status','')) or 'applicability requires review' in str(v.get('status','')).lower() for v in S.basis.values()):
+  return 'PRELIMINARY ECONOMICS — EVIDENCE APPLICABILITY REQUIRES REVIEW','warning'
  n=m['NPV, project (OMR)'];r=m['IRR, project (%)'];d=100*S.a['discount']
  if r is None:return 'REQUIRES REVIEW','warning'
  if n>0 and r>d:return 'ECONOMICALLY FEASIBLE — PRELIMINARY','success'
@@ -143,7 +163,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.4.3 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.5 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -219,14 +239,14 @@ elif S.step==1:
    if not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
    return result
  if st.button('Retry location research'):
-  S.done.pop('locations_v44',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
+  S.done.pop('locations_v55',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
  if S.get('location_retry'):
   S.pop('location_retry',None)
-  try:S.done['locations_v44']=locations()
+  try:S.done['locations_v55']=locations()
   except Exception as e:st.error(str(e))
- result=S.done.get('locations_v44')
+ result=S.done.get('locations_v55')
  if result is None and not S.get('location_attempted'):
-  S['location_attempted']=True;result=run_once('locations_v44',locations)
+  S['location_attempted']=True;result=run_once('locations_v55',locations)
  result=result or {};sites=result.get('sites',[]);S.done['locations']={'sites':sites}
  if sites:
   st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
@@ -246,29 +266,31 @@ elif S.step==1:
   confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.')
   if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
    if S.site!=site:
-    for k in ['engineering','engineering_v2','investment','investment_v54','investment_v542','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
+    for k in ['engineering','engineering_v55','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
     S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.site=site;S.location_supported=bool(winner and site==winner['name'] and all(winner['lower']>x['upper'] for x in sites if x is not winner));go(2)
-  for err in result.get('errors',[]):st.caption(err)
+  if result.get('errors'):
+   with st.expander('Location research coverage'):
+    for err in result['errors']:st.caption(err)
  else:st.warning('No supported individual location assessment yet. Retry research.')
  with st.expander('Enter a provisional location'):
   manual_site=st.text_input('Provisional industrial location')
   if st.button('Use provisional location',disabled=not manual_site.strip()):
-   for key in ('engineering','engineering_v2','investment','investment_v54','investment_v542','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   for key in ('engineering','engineering_v55','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.site=manual_site.strip();S.location_supported=False;go(2)
 elif S.step==2:
  def engineering():
   rr=research('greenfield commercial manufacturing process technology alternatives equipment efficiency technical review')
-  rr=sorted(rr,key=lambda r: (r.get('kind')=='Search excerpt',-len(r.get('text',''))))
+  rr=sorted(rr,key=lambda r: (not bool(re.search(r'process|equipment|manufactur|processing|conversion',r['text'],re.I)), r['id']))
   if not rr:raise RuntimeError('No engineering sources retrieved. Check search diagnostics and retry.')
-  result=ask(f'For {S.project}, compare documented technologies for every major production stage, including equipment alternatives, maturity, efficiency, scalability, capital and operating costs, resource needs and environmental performance. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations, quote (an exact uninterrupted excerpt from the supplied source), and source_ids. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Provide integrated alternative configurations with stage-specific technology choices in their names. Return routes array with name, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, conceptual_controls list, resource_requirements list (material or utility name, stated intensity, unit, quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
+  result=ask(f'For {S.project} at {S.site} and {S.capacity} {S.unit}/year, give at most two routes and up to three stage comparisons. Prioritize commercial applicability, equipment, resource demand and trade-offs. Keep individual entries concise. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations, quote (an exact uninterrupted excerpt from the supplied source), and source_ids. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Use the same technology names in route technology_choices and in comparisons. Include a route only if useful process stages can be stated. Return routes array with name, technology_choices list, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, conceptual_controls list, resource_requirements list (key energy, water or gas; value as original intensity; unit such as kWh/{S.unit}, exact quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
   return {'routes':[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')], 'stages':items(result,'stages'), 'risks':items(result,'risks')}
  if not S.get('engineering_attempted'):
   S.engineering_attempted=True;S.pop('engineering_v2_error',None)
-  run_once('engineering_v2',engineering)
+  run_once('engineering_v55',engineering)
  if S.get('engineering_v2_error'):st.error(S['engineering_v2_error'])
- result=S.done.get('engineering_v2',{});routes=[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')]
+ result=S.done.get('engineering_v55',{});routes=[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')]
  from technology import normalize_comparisons
  comparisons=normalize_comparisons(result,[row['id'] for row in S.sources])
  comparisons=[row for row in comparisons if evidence({'quote':row['Quote'],'source_ids':row['Source IDs']})]
@@ -301,17 +323,17 @@ elif S.step==2:
     for item in resources:links(evidence(item))
   confirmed=st.checkbox('I reviewed the route, source excerpts and equipment limitations.')
   if st.button('Approve route & continue',type='primary',disabled=not confirmed):
-   if S.route!=r['name']:
-    for key in ('investment','investment_v54','investment_v542','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   if S.route!=r['name'] or S.done.get('engineering',{}).get('selected_route')!=r:
+    for key in ('investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
     S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
-   S.route=r['name'];S.route_supported=bool(evidence(r) and comparisons);S.done['engineering']={**result,'selected_route':r};go(3)
+   S.route=r['name'];S.route_supported=bool(evidence(r) and set(str(x).casefold() for x in (r.get('technology_choices') if isinstance(r.get('technology_choices'),list) else []) if x) & {str(x['Technology']).casefold() for x in comparisons});S.done['engineering']={**result,'selected_route':r};go(3)
  else:st.warning('No documented route found.');
  if st.button('Retry engineering research'):
-  S.done.pop('engineering_v2',None);S.pop('engineering_attempted',None);st.rerun()
+  S.done.pop('engineering_v55',None);S.pop('engineering_attempted',None);st.rerun()
  with st.expander('Enter a provisional route'):
   manual_route=st.text_input('Provisional process route')
   if st.button('Use provisional route',disabled=not manual_route.strip()):
-   for key in ('investment','investment_v54','investment_v542','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   for key in ('investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
    S.route=manual_route.strip();S.route_supported=False;S.done['engineering']=result;go(3)
 elif S.step==3:
@@ -326,23 +348,31 @@ elif S.step==3:
    for key,value in reference.get('parameters',{}).items():
     out[key]={'value':value,'status':'Official reference rate — confirm applicability',
               'basis':reference['condition'],'links':[reference['url']]}
+  selected=S.done.get('engineering',{}).get('selected_route',{})
+  for item in items(selected,'resource_requirements'):
+   key=item.get('key')
+   if key not in ('energy','water','gas'):continue
+   observation=normalize_observation(item,units[key].replace('/unit','/'+S.unit),evidence(item))
+   if observation and number(observation,key) is not None:
+    out[key]={**observation,'basis':f"Selected route intensity. {observation['basis']}"}
   topics=[
    'equipment installed capital investment breakdown construction installation engineering working capital',
    f'{S.site} operating costs electricity tariff feedstock labor water natural gas transport',
-   'selling price per tonne operating hours utilization project lifetime discount rate loan published cost study',
+   'selling price ex works wholesale price per tonne producer trade statistics',
+   'plant capacity utilization operating hours project lifetime loan interest financing discount rate published feasibility study',
   ]
   benchmarks=[]
   with st.spinner('Collecting investment evidence and validating cited values…'):
    project=S.project
-   with ThreadPoolExecutor(max_workers=3) as pool:
+   with ThreadPoolExecutor(max_workers=4) as pool:
     snapshots=list(pool.map(lambda q:collect(project,extra=q),topics))
-   groups=[register_evidence(rows,errors)[:6] for rows,errors in snapshots]
-   combined=list({row['id']:row for group in zip(*[rows+[None]*(6-len(rows)) for rows in groups]) for row in group if row}.values())
+   groups=[register_evidence(rows,errors)[:4] for rows,errors in snapshots]
+   combined=list({row['id']:row for group in zip(*[rows+[None]*(4-len(rows)) for rows in groups]) for row in group if row}.values())
    if combined:
     try:out.update(extract([key for key in units if key not in out],combined,benchmarks))
     except Exception as exc:st.warning('Investment extraction unavailable: '+str(exc))
   return {**out,'_benchmarks':benchmarks}
- proposed=dict(run_once('investment_v542',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
+ proposed=dict(run_once('investment_v55',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
  proposed.pop('_benchmarks',None)
  benchmarks=investment_comparisons()
  if benchmarks:
