@@ -257,7 +257,8 @@ elif S.step==3:
  if missing and st.button('Generate preliminary AI scenario assumptions for missing inputs'):
   from scenario import proposals
   try:
-   draft=ask(f'For {S.project}, capacity {S.capacity} {S.unit}/year, site {S.site}, route {S.route}, propose explicitly hypothetical screening assumptions for these missing parameters: { {k:units[k] for k in missing} }. Existing inputs: { {k:v['value'] for k,v in proposed.items()} }. Return mapping key to value and basis. Use OMR, fractions not percentages, positive equipment and selling price, integer lifetime and loan years. Do not claim these are researched facts. Explain each engineering assumption; zero only for explicitly justified non-applicability. Loan term must not exceed lifetime.',[])
+   existing_inputs={key: item['value'] for key,item in proposed.items()}
+   draft=ask(f'For {S.project}, capacity {S.capacity} {S.unit}/year, site {S.site}, route {S.route}, propose explicitly hypothetical screening assumptions for these missing parameters: { {k:units[k] for k in missing} }. Existing inputs: {existing_inputs}. Return mapping key to value and basis. Use OMR, fractions not percentages, positive equipment and selling price, integer lifetime and loan years. Do not claim these are researched facts. Explain each engineering assumption; zero only for explicitly justified non-applicability. Loan term must not exceed lifetime.',[])
    S['scenario_draft']=proposals(draft,missing,number)
   except Exception as e:st.error(str(e))
  scenario={k:v for k,v in S.get('scenario_draft',{}).items() if k in missing}
