@@ -1,7 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
-from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, scale_cost, stress, what_if
+from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
 from printable import render_report
@@ -77,8 +77,23 @@ def number(item,k):
  if k=='hours' and v>8760:return None
  if k=='years' and v>100:return None
  return float(v)
-def extract(keys,records=None):
- result=ask(f'Project {S.project}; annual capacity {S.capacity} {S.unit}; site {S.site}; route {S.route}. Extract parameters { {k:units[k].replace("unit",S.unit) if units[k]!="fraction" else "fraction" for k in keys} }. Return mapping key to {{"value":number or null,"quote":"exact source excerpt including value and unit","source_ids":[1],"basis":"applicability and conversion"}}. Accept only directly quoted target units or explicit percentage conversion. Exclude other currencies, whole-project investment from equipment cost, mismatched years and scopes, and values quoted for a different product. Return basis with project scale, cost year and units where reported. Zero only if the excerpt explicitly establishes zero. Include the exact quote.',records)
+def extract(keys,records=None,benchmark_sink=None):
+ benchmark_prompt=''
+ if benchmark_sink is not None:
+  benchmark_prompt=' Also return published_benchmarks as a list of comparable project-wide costs in their original currency. Each item has label, value, unit, scope, quote, source_ids. Do not use whole-project costs as individual equipment costs.'
+ result=ask(f'Project {S.project}; annual capacity {S.capacity} {S.unit}; site {S.site}; route {S.route}. Extract parameters { {k:units[k].replace("unit",S.unit) if units[k]!="fraction" else "fraction" for k in keys} }. Return mapping key to {{"value":number or null,"quote":"exact source excerpt including value and unit","source_ids":[1],"basis":"applicability and conversion"}}. Accept only directly quoted target units or explicit percentage conversion. Exclude other currencies, whole-project investment from equipment cost, mismatched years and scopes, and values quoted for a different product. Return basis with project scale, cost year and units where reported. Zero only if the excerpt explicitly establishes zero. Include the exact quote.'+benchmark_prompt,records)
+ if benchmark_sink is not None:
+  for item in items(result,'published_benchmarks'):
+   value=item.get('value')
+   quote=str(item.get('quote',''))
+   unit=str(item.get('unit','')).upper()
+   sources=evidence(item)
+   if (not isinstance(value,bool) and isinstance(value,(int,float)) and math.isfinite(value)
+       and value>0 and unit in {'OMR','USD','EUR'} and sources and numeric_quote(value,quote)
+       and re.search(r'\b'+unit+r'\b',quote,re.I)):
+    benchmark_sink.append({'Benchmark':str(item.get('label','Published investment')),'Value':value,
+     'Currency':unit,'Scope':str(item.get('scope','')),'Exact excerpt':quote,
+     'References':[source['url'] for source in sources]})
  out={}
  for k in keys:
   item=result.get(k,{});v=number(item,k)
@@ -123,7 +138,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.4.1 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.4.2 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -135,8 +150,10 @@ with st.sidebar:
   st.rerun()
 st.header(steps[S.step])
 if S.step and S.get('case') not in cases:
- stage=st.selectbox('Go to completed stage',range(S.step+1),index=S.step,format_func=lambda i:steps[i],key=f'navigate_{S.step}')
- if stage!=S.step:go(stage)
+ stage=st.selectbox('Go to completed stage',range(S.step+1),index=S.step,format_func=lambda i:steps[i],key=f'navigate_{S.step}_{S.get("stage_nav_revision",0)}')
+ if stage!=S.step:
+  S['stage_nav_revision']=S.get('stage_nav_revision',0)+1
+  go(stage)
 
 if S.step==0:
  mode=st.selectbox('Assessment type',['New industrial project']+list(cases))
@@ -224,7 +241,7 @@ elif S.step==1:
   confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.')
   if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
    if S.site!=site:
-    for k in ['engineering','engineering_v2','investment','investment_v54','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
+    for k in ['engineering','engineering_v2','investment','investment_v54','investment_v542','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
     S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.site=site;S.location_supported=bool(winner and site==winner['name'] and all(winner['lower']>x['upper'] for x in sites if x is not winner));go(2)
   for err in result.get('errors',[]):st.caption(err)
@@ -232,7 +249,7 @@ elif S.step==1:
  with st.expander('Enter a provisional location'):
   manual_site=st.text_input('Provisional industrial location')
   if st.button('Use provisional location',disabled=not manual_site.strip()):
-   for key in ('engineering','engineering_v2','investment','investment_v54','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   for key in ('engineering','engineering_v2','investment','investment_v54','investment_v542','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.site=manual_site.strip();S.location_supported=False;go(2)
 elif S.step==2:
@@ -280,7 +297,7 @@ elif S.step==2:
   confirmed=st.checkbox('I reviewed the route, source excerpts and equipment limitations.')
   if st.button('Approve route & continue',type='primary',disabled=not confirmed):
    if S.route!=r['name']:
-    for key in ('investment','investment_v54','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+    for key in ('investment','investment_v54','investment_v542','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
     S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
    S.route=r['name'];S.route_supported=bool(evidence(r) and comparisons);S.done['engineering']={**result,'selected_route':r};go(3)
  else:st.warning('No documented route found.');
@@ -289,7 +306,7 @@ elif S.step==2:
  with st.expander('Enter a provisional route'):
   manual_route=st.text_input('Provisional process route')
   if st.button('Use provisional route',disabled=not manual_route.strip()):
-   for key in ('investment','investment_v54','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   for key in ('investment','investment_v54','investment_v542','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
    S.route=manual_route.strip();S.route_supported=False;S.done['engineering']=result;go(3)
 elif S.step==3:
@@ -309,6 +326,7 @@ elif S.step==3:
    f'{S.site} operating costs electricity tariff feedstock labor water natural gas transport',
    'selling price per tonne operating hours utilization project lifetime discount rate loan published cost study',
   ]
+  benchmarks=[]
   with st.spinner('Collecting investment evidence and validating cited values…'):
    project=S.project
    with ThreadPoolExecutor(max_workers=3) as pool:
@@ -316,10 +334,15 @@ elif S.step==3:
    groups=[register_evidence(rows,errors)[:6] for rows,errors in snapshots]
    combined=list({row['id']:row for group in zip(*[rows+[None]*(6-len(rows)) for rows in groups]) for row in group if row}.values())
    if combined:
-    try:out.update(extract([key for key in units if key not in out],combined))
+    try:out.update(extract([key for key in units if key not in out],combined,benchmarks))
     except Exception as exc:st.warning('Investment extraction unavailable: '+str(exc))
-  return out
- proposed=dict(run_once('investment_v54',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
+  return {**out,'_benchmarks':benchmarks}
+ proposed=dict(run_once('investment_v542',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
+ benchmarks=proposed.pop('_benchmarks',[])
+ if benchmarks:
+  with st.expander('Published project-wide investment comparisons'):
+   st.caption('Use these comparisons to check scope and order of magnitude. They are separate from approved financial inputs.')
+   st.dataframe(pd.DataFrame(benchmarks),hide_index=True)
  proposed.update(S.done.get('additional_cost_evidence',{}))
  proposed.update(S.done.get('approved_estimates',{}))
  st.caption('Review each value, its source and scope. Commercial cost gaps remain visible.')
@@ -330,8 +353,11 @@ elif S.step==3:
   from scenario import proposals
   try:
    existing_inputs={key: item['value'] for key,item in proposed.items()}
-   draft=ask(f'For {S.project}, capacity {S.capacity} {S.unit}/year, site {S.site}, route {S.route}, propose explicitly hypothetical screening assumptions for these missing parameters: { {k:units[k] for k in missing} }. Existing inputs: {existing_inputs}. Return mapping key to value and basis. Use OMR, fractions not percentages, positive equipment and selling price, integer lifetime and loan years. Do not claim these are researched facts. Explain each engineering assumption; zero only for explicitly justified non-applicability. Loan term must not exceed lifetime.',[])
-   S['scenario_draft']=proposals(draft,missing,number)
+   expected_units={key:units[key].replace('unit',S.unit) for key in missing}
+   draft=ask(f'For {S.project}, capacity {S.capacity} {S.unit}/year, site {S.site}, route {S.route}, propose explicitly hypothetical screening assumptions for these missing parameters: {expected_units}. Existing inputs: {existing_inputs}. Return mapping key to value, unit (exactly the requested unit string), and basis written in the same unit. Use OMR, fractions not percentages, positive equipment and selling price, integer lifetime and loan years. Do not claim these are researched facts. Explain each engineering assumption; zero only for explicitly justified non-applicability. Loan term must not exceed lifetime.',[])
+   S['scenario_draft']=proposals(draft,missing,number,expected_units)
+   if not S['scenario_draft']:
+    st.warning('No scenario values passed input and unit checks.')
   except Exception as e:st.error(str(e))
  scenario={k:v for k,v in S.get('scenario_draft',{}).items() if k in missing}
  if scenario:
@@ -363,6 +389,8 @@ elif S.step==3:
     else:proposed[k]={'value':v,'status':'User scenario assumption','basis':'Explicit project input. Independently verify before use.','links':[]}
    if invalid:st.error('Invalid numeric inputs: '+', '.join(invalid))
  else:invalid=[]
+ applicability_errors=validate_not_applicable(proposed)
+ for message in applicability_errors:st.error(message)
  missing=[k for k in active_units if k not in proposed];st.write('Missing evidence:',', '.join(missing) or 'None')
  if missing and st.button('Review economic evidence gaps'):
   S.basis=dict(proposed);S.a={}
@@ -404,7 +432,7 @@ elif S.step==3:
       S.done.setdefault('additional_cost_evidence',{}).update(found);st.rerun()
      else:st.info('No comparable numerical evidence found for the selected inputs.')
     except Exception as exc:st.warning(str(exc))
- if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing or invalid)):
+ if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing or invalid or applicability_errors)):
   try:
    approved=cached('stage',['approved_investment',S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,proposed],lambda:proposed)
    candidate={k:v['value'] for k,v in approved.items()};calculate(candidate);S.a=candidate;S.basis=approved
@@ -476,7 +504,7 @@ else:
    else:alternatives.append({'site':site,'missing':[k for k in sitekeys if k not in vals],'evidence':vals})
   S.done['alternatives']=alternatives
  for r in S.done.get('alternatives',[]):st.write(r)
- report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'published_investment_benchmarks':S.done.get('investment_v542',{}).get('_benchmarks',[]),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)

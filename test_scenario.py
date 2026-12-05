@@ -13,3 +13,12 @@ def test_both_cases_and_stress():
         assert len(rows)==a['years']
         assert calculate(dict(a,price=a['price']*1.2))[0]['NPV, project (OMR)']>m['NPV, project (OMR)']
         assert abs(calculate(dict(a,price=m['MSP, NPV=0 (OMR/unit)']))[0]['NPV, project (OMR)'])<.001
+
+
+def test_scenario_rejects_price_when_returned_basis_uses_kg_instead_of_tonnes():
+    expected = {'price':'OMR/tonne'}
+    bad = {'price':{'value':2.5,'unit':'OMR/tonne','basis':'Assumed selling price per kg.'}}
+    valid = {'price':{'value':2500,'unit':'OMR/tonne','basis':'Hypothetical selling price per tonne.'}}
+    validator = lambda item, key: item['value']
+    assert not proposals(bad, ['price'], validator, expected)
+    assert proposals(valid, ['price'], validator, expected)['price']['value'] == 2500

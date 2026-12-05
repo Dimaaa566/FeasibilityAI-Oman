@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from datetime import datetime, timezone
 from html import unescape
+from urllib.parse import urlsplit
 import re
 import os
 import time
@@ -112,9 +113,18 @@ def _collect(project, extra='', deep=False):
     seen, unique = set(), []
     terms=set(re.findall(r'[a-z]{3,}',project.casefold()))-{'production','plant','manufacturing','project'}
     def priority(row):
-        words=set(re.findall(r'[a-z]{3,}',(row['title']+' '+row['text']).casefold()))
+        text = row['title'] + ' ' + row['text']
+        words=set(re.findall(r'[a-z]{3,}',text.casefold()))
+        host=(urlsplit(row['url']).hostname or '').casefold()
+        official=host.endswith('.gov.om') or host in {
+            'investoman.om','www.investoman.om','suharinvest.om','www.suharinvest.om','madayn.om','www.madayn.om'}
         capacity_fact=bool(re.search(r'\d[\d,.]*\s*(?:metric\s+)?(?:tonnes?|tons?|ktpa)',row['text'],re.I))
-        return (-len(terms & words), not (capacity_fact and 'capacity' in extra.casefold()), row['url'], row['text'])
+        financial_fact=bool(re.search(r'(?:\b(?:OMR|USD|EUR)\b|[$€]|\d\s*(?:kWh|MWh|%))',row['text'],re.I))
+        asks_capacity='capacity' in extra.casefold()
+        asks_finance=bool(re.search(r'cost|investment|tariff|price|benchmark',extra,re.I))
+        return (-len(terms & words), not official,
+                not ((asks_capacity and capacity_fact) or (asks_finance and financial_fact)),
+                row['url'],row['text'])
     for record in sorted(out, key=priority):
         key = (record['url'], ' '.join(record['text'].casefold().split()))
         if key not in seen:
@@ -130,5 +140,5 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = ['research-v4', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v5', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))

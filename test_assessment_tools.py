@@ -49,3 +49,12 @@ def test_foreign_capacity_is_only_a_comparison():
     assert not local_capacity_source({'url': 'https://wwd.com/polyester', 'text': 'Annual capacity of 600,000 tonnes in China.'})
     assert local_capacity_source({'url': 'https://opaz.gov.om/en/news', 'text': '100,000 tonnes per year.'})
     assert local_capacity_source({'url': 'https://example.org/industry', 'text': 'The facility is based in Sohar.'})
+
+
+def test_unit_price_can_only_be_marked_inapplicable_when_demand_is_explicitly_zero():
+    from assessment_tools import validate_not_applicable
+
+    adjustment = {'gas_price': {'value': 0, 'status': 'User scenario assumption — not applicable'}}
+    assert validate_not_applicable(adjustment)
+    assert validate_not_applicable({**adjustment, 'gas': {'value': 12}})
+    assert not validate_not_applicable({**adjustment, 'gas': {'value': 0}})

@@ -82,3 +82,24 @@ def local_capacity_source(record):
     }
     locations = r'\b(?:oman|omani|duqm|sohar|suhar|salalah|rusayl|muscat|sur industrial|nizwa|samail)\b'
     return official or bool(re.search(locations, text, flags=re.I))
+
+
+# A linked price or financing term is inapplicable only if its driver is known to be zero.
+DEPENDENT_TERMS = {
+    'tariff': 'energy',
+    'water_price': 'water',
+    'gas_price': 'gas',
+    'interest': 'debt_share',
+    'loan_years': 'debt_share',
+    'vat_recovery': 'vat',
+}
+
+
+def validate_not_applicable(approved):
+    violations = []
+    for field, driver in DEPENDENT_TERMS.items():
+        record = approved.get(field, {})
+        driver_value = approved.get(driver, {}).get('value')
+        if record.get('status') == 'User scenario assumption — not applicable' and driver_value != 0:
+            violations.append(f'{field} can be marked N/A only when {driver} is explicitly zero.')
+    return violations
