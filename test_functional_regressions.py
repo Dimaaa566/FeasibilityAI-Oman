@@ -116,3 +116,30 @@ def test_json_mode_retries_provider_schema_error_without_accepting_unvalidated_j
     assert cloud_ai.parse_object(cloud_ai._complete_uncached('Return a JSON object.', True)) == {'ok': True}
     assert 'response_format' in requests[0]
     assert 'response_format' not in requests[1]
+
+
+def test_groq_falls_through_model_quota_on_the_existing_connection(monkeypatch):
+    import cloud_ai
+
+    class Response:
+        def __init__(self, status):
+            self.status_code=status
+            self.ok=status==200
+            self.headers={'Retry-After':'60'}
+
+        def json(self):
+            return {'choices':[{'message':{'content':'{"ok":true}'}}]}
+
+    called=[]
+    def post(url, *, headers, json, timeout):
+        assert url=='https://api.groq.com/openai/v1/chat/completions'
+        called.append(json['model'])
+        return Response(429 if json['model']=='configured' else 200)
+
+    monkeypatch.setattr(cloud_ai,'configuration',lambda:('key','configured','https://api.groq.com/openai/v1'))
+    monkeypatch.setattr(cloud_ai,'_MODEL_COOLDOWN',{})
+    monkeypatch.setattr(cloud_ai.requests,'post',post)
+    assert cloud_ai.parse_object(cloud_ai._complete_uncached('JSON object',True))=={'ok':True}
+    assert called==['configured','openai/gpt-oss-20b']
+    cloud_ai._complete_uncached('Next JSON object',True)
+    assert called==['configured','openai/gpt-oss-20b','openai/gpt-oss-20b']
