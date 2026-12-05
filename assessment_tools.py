@@ -42,7 +42,7 @@ def what_if(approved, changes):
     ]
 
 
-def stress(approved, spread):
+def stress(approved, spread, bounds=None):
     def vary(data, params, factor):
         for key in params:
             if key in data:
@@ -63,8 +63,14 @@ def stress(approved, spread):
     scenarios = []
     for label, direction in [('Pessimistic', -1), ('Realistic baseline', 0), ('Optimistic', 1)]:
         scenario = dict(approved)
-        vary(scenario, ('price', 'utilization'), 1 + direction * spread)
-        vary(scenario, COST_GROUPS['Installed CAPEX'] + COST_GROUPS['Controllable OPEX'], 1 - direction * spread)
+        if bounds and direction:
+            upside={'price','utilization'}
+            for key,(low,high) in bounds.items():
+                if key in scenario:
+                    scenario[key]=high if (key in upside)==(direction>0) else low
+        elif not bounds:
+            vary(scenario, ('price', 'utilization'), 1 + direction * spread)
+            vary(scenario, COST_GROUPS['Installed CAPEX'] + COST_GROUPS['Controllable OPEX'], 1 - direction * spread)
         scenarios.append({'Scenario': label, **calculate(scenario)[0]})
     return scenarios, drivers
 
@@ -100,7 +106,8 @@ def validate_not_applicable(approved):
     for field, driver in DEPENDENT_TERMS.items():
         record = approved.get(field, {})
         driver_value = approved.get(driver, {}).get('value')
-        if record.get('status') == 'User scenario assumption — not applicable' and driver_value != 0:
+        if record.get('status') in ('User scenario assumption — not applicable',
+                                    'Hypothetical screening assumption — explicitly not applicable') and driver_value != 0:
             violations.append(f'{field} can be marked N/A only when {driver} is explicitly zero.')
     return violations
 

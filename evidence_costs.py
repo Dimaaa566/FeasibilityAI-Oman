@@ -12,6 +12,8 @@ ALIASES = {
     'MWh': r'mwh',
     'm3': r'(?:m[³3]|cubic\s+met(?:er|re)s?)',
     'year': r'(?:years?|yr|annum)',
+    'FTE': r'(?:ftes?|full[- ]time equivalents?)',
+    'km': r'(?:km|kilomet(?:re|er)s?)',
 }
 CBO_PEG = 'https://cbo.gov.om/Pages/FixedPeg.aspx'
 USD_PER_OMR = 2.6008
@@ -231,13 +233,20 @@ def export_price_comparisons(project, target_unit, records):
         quantity=float(kg.replace(',',''))
         if value<=0 or quantity<=0:
             continue
-        if code in matches and matches[code]['period']>=period:
-            continue
         unit_value=value*1000/quantity/USD_PER_OMR
         if canonical(target_unit)!='kg':
             unit_value*=1000
-        matches[code]={'value':unit_value,'period':period,'label':f'{period} · HS {code} · {product}',
+        matches.setdefault(code,{})[period]={'value':unit_value,'period':period,'label':f'{period} · HS {code} · {product}',
             'status':'Engineering estimate — adopted export unit-value proxy',
             'basis':f'{period} Oman exports, HS {code}. USD {value*1000:,.0f} ÷ {quantity:,.0f} kg, converted at the CBO peg to OMR/{target_unit}. Aggregate customs value, sensitive to product mix and sales terms. Confirm product match and adjust to ex-works terms.',
             'quote':quote[0],'links':[row['url'],CBO_PEG]}
-    return list(matches.values())
+    offers=[]
+    for periods in matches.values():
+        current=dict(periods[max(periods)])
+        if len(periods)>1:
+            values=[row['value'] for row in periods.values()]
+            current.update(low=min(values),high=max(values),
+                range_basis='Observed spread of comparable Oman export unit values for '+', '.join(sorted(periods))+'. Product mix and terms can vary.',
+                range_links=list(dict.fromkeys(row['links'][0] for row in periods.values())))
+        offers.append(current)
+    return offers

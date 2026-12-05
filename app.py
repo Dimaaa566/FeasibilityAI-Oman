@@ -6,6 +6,7 @@ from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, registe
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
 from printable import render_report
+from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
 from cloud_ai import complete, parse_object
 from cache_store import cached
 st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
@@ -91,7 +92,11 @@ def extract(keys,records=None,benchmark_sink=None):
  paired_prompt=''
  if set(keys)&RATIO_FIELDS.keys():
   paired_prompt=' When direct values are missing, include paired_observations for price (net product sales OMR/year and same product sales volume/year), utilization (actual production and nameplate annual capacity), or tariff (total annual electricity bill and annual kWh). Each entry needs same_scope true, period as the four-digit year, and numerator and denominator with the observation schema. Both quotes must show the reporting year, original figure and measurement from the same source. Do not pair unrelated products or years.'
- result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Allowed compatible conversions: OMR, USD or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt,records)
+ recipe_keys=set(keys)&(FACTORS.keys()|PRODUCTS.keys())
+ recipe_prompt=''
+ if recipe_keys:
+  recipe_prompt=f' Optionally return cost_recipes for {sorted(recipe_keys)} with same_scope true, quantity, rate (each using the observation schema), and basis. Use bare equipment OMR times a published non-overlapping cost percentage for installation, civil, offsites, engineering or annual maintenance. For labor use FTE times OMR/FTE/year, feed or waste tonne per product {S.unit} times OMR/tonne, logistics km times OMR/{S.unit}/km. Require published quantities and rates within comparable scope. Omit ambiguous values.'
+ result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Allowed compatible conversions: OMR, USD or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt+recipe_prompt,records)
  if benchmark_sink is not None:
   for item in items(result,'published_benchmarks'):
    value=item.get('value')
@@ -110,8 +115,14 @@ def extract(keys,records=None,benchmark_sink=None):
   if not isinstance(item,dict):continue
   normalized=normalize_observation(item,targets[k],observation_sources(item,records))
   if k=='equipment' and not equipment_only(item.get('quote','')):continue
-  if normalized and number(normalized,k) is not None:
+  if normalized and number(normalized,k) is not None and normalized['value']>0:
    out[k]=normalized
+ model=result.get('cost_recipes')
+ if isinstance(model,dict):
+  for k in recipe_keys-out.keys():
+   estimate=portable_estimate(k,model.get(k),targets[k],
+       lambda item,target:normalize_observation(item,target,observation_sources(item,records)))
+   if estimate and number(estimate,k) is not None:out[k]=estimate
  pairs=result.get('paired_observations')
  if isinstance(pairs,dict):
   for key in (set(keys)&RATIO_FIELDS.keys())-out.keys():
@@ -155,7 +166,7 @@ def metrics(a):
 def verdict(m):
  if not m:return 'INSUFFICIENT DATA','warning'
  if S.get('case') in cases:return 'ILLUSTRATIVE CASE — NOT MARKET VALIDATED','warning'
- if any('scenario' in str(v.get('status','')).lower() for v in S.basis.values()):return 'UNVERIFIED SCENARIO — NOT A MARKET FEASIBILITY VERDICT','warning'
+ if any(any(word in str(v.get('status','')).lower() for word in ('scenario','hypothetical')) for v in S.basis.values()):return 'UNVERIFIED SCENARIO — NOT A MARKET FEASIBILITY VERDICT','warning'
  if not S.get('location_supported') or not S.get('route_supported'):return 'PROVISIONAL SITE OR ROUTE — REVIEW REQUIRED','warning'
  if any('Engineering estimate' in str(v.get('status','')) or 'applicability requires review' in str(v.get('status','')).lower() for v in S.basis.values()):
   return 'PRELIMINARY ECONOMICS — EVIDENCE APPLICABILITY REQUIRES REVIEW','warning'
@@ -172,7 +183,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.5.3 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.0 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -445,26 +456,72 @@ elif S.step==3:
       'value':rates[voltage],'status':'Engineering estimate — adopted published tariff for assumed voltage',
       'basis':f"{voltage} assumed. {electricity['condition']}",'links':[electricity['url']]}
     st.rerun()
- if missing and st.button('Generate preliminary AI scenario assumptions for missing inputs'):
-  from scenario import proposals
-  try:
-   existing_inputs={key: item['value'] for key,item in proposed.items()}
-   expected_units={key:units[key].replace('unit',S.unit) for key in missing}
-   draft=ask(f'For {S.project}, capacity {S.capacity} {S.unit}/year, site {S.site}, route {S.route}, propose explicitly hypothetical screening assumptions for these missing parameters: {expected_units}. Existing inputs: {existing_inputs}. Return mapping key to value, unit (exactly the requested unit string), and basis written in the same unit. Use OMR, fractions not percentages, positive equipment and selling price, integer lifetime and loan years. Do not claim these are researched facts. Explain each engineering assumption; zero only for explicitly justified non-applicability. Loan term must not exceed lifetime.',[])
-   S['scenario_draft']=proposals(draft,missing,number,expected_units)
-   if not S['scenario_draft']:
-    st.warning('No scenario values passed input and unit checks.')
-  except Exception as e:st.error(str(e))
- scenario={k:v for k,v in S.get('scenario_draft',{}).items() if k in missing}
- if scenario:
-  st.warning('These are hypothetical AI assumptions, NOT sourced costs. They cannot establish real investment feasibility.')
-  st.dataframe(pd.DataFrame([{'Parameter':k,**v} for k,v in scenario.items()]),hide_index=True)
-  if st.button('Accept hypothetical assumptions for demonstration only'):
-   proposed.update(scenario);S.done.setdefault('additional_cost_evidence',{}).update(scenario);S.pop('scenario_draft',None);st.rerun()
+ def build_screening():
+  # Benchmarks are conditional proposals until the user adopts the screening basis.
+  seed={}
+  market=export_price_comparisons(S.project,S.unit,S.sources)
+  if 'price' in missing and len(market)==1:
+   seed['price']={**market[0]}
+  if 'interest' in missing and lending:
+   seed['interest']={'value':lending['lending_benchmark']['rate'],
+                    'status':'Engineering estimate — market lending proxy',
+                    'basis':lending['condition'],'links':[lending['url']]}
+  if 'tariff' in missing and electricity:
+   rates=electricity['electricity_flat_tariff']
+   seed['tariff']={'value':rates['11 kV'],'status':'Engineering estimate — tariff with hypothetical voltage',
+                  'basis':'11 kV assumed for screening. '+electricity['condition'],'links':[electricity['url']],
+                  'low':min(rates.values()),'high':max(rates.values()),
+                  'range_basis':'Spread across connection voltages in the published flat schedule.'}
+  remaining=[key for key in missing if key not in seed]
+  expected={key:units[key].replace('unit',S.unit) for key in remaining}
+  known={key:round(item['value'],7) for key,item in {**proposed,**seed}.items()}
+  selected=S.done.get('engineering',{}).get('selected_route') or {}
+  route_context={k:selected[k] for k in ('equipment','process_blocks','resource_requirements') if k in selected}
+  excerpts=sorted(S.sources,key=lambda row: (not bool(re.search(r'\b(?:OMR|USD|kWh|tonnes?|utilization)\b',row['text'],re.I)),row['id']))[:5]
+  context=f'{S.project} in {S.site}. Route: {S.route}; capacity {S.capacity:g} {S.unit}/year. Engineering context: {str(route_context)[:1600]}. Existing values: {known}.'
+  additions={}
+  groups=[
+   [k for k in remaining if k in {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share','raw','energy','water','gas','labor','maintenance','land','overhead','logistics','waste','other'}],
+   [k for k in remaining if k not in {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share','raw','energy','water','gas','labor','maintenance','land','overhead','logistics','waste','other'}],
+  ]
+  for keys in groups:
+   if not keys:continue
+   try:
+    payload=ask(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For raw, logistics, labor or waste prefer quantity_rate: quantity and rate with explicit units in basis. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. Do not describe assumptions as measured values or cite unsupported claims.',excerpts)
+    additions.update(draft_inputs(payload,keys,expected))
+   except RuntimeError as exc:st.warning(str(exc))
+  first=calculate_draft(additions,{**proposed,**seed},S.capacity,number)
+  gaps=[key for key in remaining if key not in first]
+  if gaps and len(gaps)<=12:
+   try:
+    payload=ask(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in gaps} }. Use direct numeric value, exact unit, and short project-specific basis for each key. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }.',[])
+    additions.update(draft_inputs(payload,gaps,expected))
+   except RuntimeError as exc:st.warning(str(exc))
+  return {'seed':seed,'recipes':additions,'adopted':False}
+
+ if missing and st.button('Build preliminary engineering estimate'):
+  with st.spinner('Building a source-informed estimate and a range for each major driver…'):
+   S['investment_draft']=build_screening()
+  if not S['investment_draft']['recipes'] and not S['investment_draft']['seed']:
+   st.warning('No additional inputs could be estimated. Review the missing evidence or retry.')
+ draft=S.get('investment_draft',{})
+ if draft:
+  direct=dict(proposed)
+  seeds={key:value for key,value in draft['seed'].items() if key not in direct}
+  estimates=calculate_draft(draft['recipes'],{**direct,**seeds},S.capacity,number)
+  preview={**seeds,**estimates}
+  if preview:
+   st.warning('Confirm the preliminary assumptions. Published proxies and hypothetical inputs retain separate labels in the report.')
+   st.dataframe(pd.DataFrame([{'Parameter':k,**v} for k,v in preview.items()]),hide_index=True)
+   if not draft['adopted'] and st.button('Adopt preliminary screening estimates'):
+    draft['adopted']=True
+   if draft['adopted']:proposed.update(preview)
+ else:direct=dict(proposed)
+
  if S.get('case') not in cases:
   with st.expander('Review or override financial inputs'):
    st.caption('Enter explicit scenario assumptions for unknowns or adjust a researched value. Overrides are recorded as unverified.')
-   invalid=[]
+   invalid=[];overrides={}
    for k in active_units:
     if k=='capacity':continue
     prior=S.basis.get(k,{})
@@ -477,12 +534,16 @@ elif S.step==3:
      if k in {'utilization','hours','years','equipment','price','discount','tax','vat'}:
       invalid.append(k)
      else:
-      proposed[k]={'value':0.0,'status':'User scenario assumption — not applicable','basis':'User explicitly marked this line not applicable.','links':[]}
+      overrides[k]={'value':0.0,'status':'User scenario assumption — not applicable','basis':'User explicitly marked this line not applicable.','links':[]}
      continue
     try:v=number({'value':float(val)},k)
     except ValueError:v=None
     if v is None:invalid.append(k)
-    else:proposed[k]={'value':v,'status':'User scenario assumption','basis':'Explicit project input. Independently verify before use.','links':[]}
+    else:overrides[k]={'value':v,'status':'User scenario assumption','basis':'Explicit project input. Independently verify before use.','links':[]}
+   if draft and draft['adopted']:
+    manual={**direct,**seeds,**overrides}
+    proposed={**manual,**calculate_draft(draft['recipes'],manual,S.capacity,number)}
+   else:proposed.update(overrides)
    if invalid:st.error('Invalid numeric inputs: '+', '.join(invalid))
  else:invalid=[]
  applicability_errors=validate_not_applicable(proposed)
@@ -528,6 +589,17 @@ elif S.step==3:
       S.done.setdefault('additional_cost_evidence',{}).update(found);st.rerun()
      else:st.info('No comparable numerical evidence found for the selected inputs.')
     except Exception as exc:st.warning(str(exc))
+ if not missing and not invalid and not applicability_errors and S.get('case') not in cases:
+  proposed={key:{**row,**(screening_range(key,row['value']) if key in STRESS_INPUTS and 'low' not in row else {})}
+            for key,row in proposed.items()}
+  candidate={k:v['value'] for k,v in proposed.items()}
+  bounds={k:(row['low'],row['high']) for k,row in proposed.items() if 'low' in row and 'high' in row}
+  with st.expander('Review the three screening scenarios before approval'):
+   st.caption('Modeled input ranges and downside/upside combinations. Verify them before relying on the outcome.')
+   try:
+    rows,_=stress(candidate,.20,bounds)
+    st.dataframe(pd.DataFrame(rows)[['Scenario',NPV,'Annual output','Annual revenue (OMR)']],hide_index=True)
+   except (ValueError,OverflowError) as exc:st.warning(str(exc))
  if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing or invalid or applicability_errors)):
   try:
    approved=cached('stage',['approved_investment',S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,proposed],lambda:proposed)
@@ -547,7 +619,9 @@ elif S.step==5:
  m,_=metrics(S.a);sc=[]
  if m:
   spread=st.slider('Illustrative stress variation (%)',5,40,20)/100
-  sc,sens=stress(S.a,spread)
+  bounds={key:(row['low'],row['high']) for key,row in S.basis.items() if 'low' in row and 'high' in row}
+  sc,sens=stress(S.a,spread,bounds)
+  if bounds:st.caption('Combined scenarios use the approved input bounds. The slider controls the separate one-at-a-time tornado test.')
   st.dataframe(pd.DataFrame(sc),hide_index=True)
   st.bar_chart(pd.DataFrame(sc).set_index('Scenario')[NPV])
   st.markdown('**Tornado chart · change in project NPV (OMR)**')
@@ -585,6 +659,11 @@ else:
   st.write(f"Project NPV is below zero at the approved discount rate. The modeled project break-even price is OMR {m['MSP, NPV=0 (OMR/unit)']:,.2f} per {S.unit}.")
  else:
   st.write('Project NPV is nonnegative at the approved discount rate. Review location and engineering evidence and downside scenarios before relying on the result.')
+ if m and S.get('case') not in cases:
+  q=m['Annual output']
+  st.caption(f"Design-basis checks for {S.site}: {q*S.a['energy']:,.0f} kWh/year of electricity, "
+             f"{q*S.a['water']:,.0f} m³/year of water and {q*S.a['gas']:,.0f} m³/year of gas. "
+             "Confirm capacity, connection terms and peak loads with the estate operator.")
  if m and S.get('case') not in cases and st.button('Research and recalculate alternative locations'):
   alternatives=[]
   for site in dict.fromkeys(r['name'] for r in S.done.get('locations',{}).get('sites',[]) if r.get('name') and r.get('candidate_sources')):

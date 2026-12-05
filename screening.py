@@ -1,0 +1,177 @@
+"""Equations and provenance for order-of-magnitude investment screening."""
+import math
+import re
+
+CAPITAL_RANGE_GUIDE = 'https://www.pubmanitoba.ca/nfat_hearing/NFAT%20Exhibits/PUB-58-6.pdf#page=82'
+
+# Multipliers belong to individual, non-overlapping cost lines.
+FACTORS = {
+    'installation': ('equipment', 'Installation labour and materials only'),
+    'construction': ('equipment', 'Civil works and buildings only'),
+    'infrastructure': ('equipment', 'Offsites and connections only'),
+    'engineering': ('equipment', 'Design and engineering services only'),
+    'maintenance': ('equipment', 'Annual maintenance rate, excluding staffed production labour'),
+    'overhead': ('labor', 'Annual administrative overhead, excluding production labour'),
+}
+
+# The quantity and price are for the same material, utility, or staffing basis.
+PRODUCTS = {
+    'raw': ('tonne/{unit}', 'OMR/tonne', 'Feed requirement × delivered feed price'),
+    'labor': ('FTE', 'OMR/FTE/year', 'Staffing × annual loaded cost per employee'),
+    'logistics': ('km', 'OMR/{unit}/km', 'Outbound haul distance × transport rate'),
+    'waste': ('tonne/{unit}', 'OMR/tonne', 'Waste per product unit × disposal fee'),
+}
+
+CAPITAL = {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital'}
+STRESS_INPUTS = CAPITAL | {'raw','logistics','other','waste','labor','maintenance','land','overhead',
+                           'energy','tariff','water','water_price','gas','gas_price','price','utilization'}
+
+
+def _basis(item):
+    basis = item.get('basis')
+    return basis.strip()[:900] if isinstance(basis,str) else ''
+
+
+def _inapplicable(value, item):
+    return value != 0 or (item.get('not_applicable') is True and len(_basis(item)) >= 15)
+
+
+def portable_estimate(key, spec, expected_unit, normalize_item):
+    """Calculate a cited factor or a same-scope quantity × price in matching units."""
+    if not isinstance(spec,dict) or spec.get('same_scope') is not True or not _basis(spec):
+        return None
+    if key in FACTORS:
+        base, scope = FACTORS[key]
+        if base != 'equipment':
+            return None  # Annual overhead needs an approved annual payroll basis.
+        target = ('OMR','fraction')
+        equation = f'Bare equipment cost × published factor ({scope})'
+    elif key in PRODUCTS:
+        q_unit, p_unit, equation = PRODUCTS[key]
+        product_unit = (expected_unit.removeprefix('OMR/') if key!='labor' else '')
+        target = (q_unit.format(unit=product_unit),p_unit.format(unit=product_unit))
+    else:
+        return None
+    items=[normalize_item(spec.get(field),unit) for field,unit in zip(('quantity','rate'),target)]
+    if not all(items) or not all(x['value']>0 for x in items):
+        return None
+    if key in FACTORS:
+        from evidence_costs import equipment_only
+        cost, rate=items
+        scope_words={'installation':r'install|erect|assembly',
+                     'construction':r'civil|construction|building',
+                     'infrastructure':r'infrastructure|offsite|connection',
+                     'engineering':r'engineering|design',
+                     'maintenance':r'maintenance'}
+        legal_rate=(re.search(scope_words[key],rate['quote'],re.I) and
+                    re.search(r'equipment|purchase[d]? cost',rate['quote'],re.I))
+        if not equipment_only(cost['quote']) or not legal_rate:
+            return None
+    lhs,rhs=items
+    return {'value':lhs['value']*rhs['value'], 'status':'Engineering estimate — calculated from published inputs',
+            'basis':f"{equation}: {lhs['value']:g} {target[0]} × {rhs['value']:g} {target[1]}. {_basis(spec)}",
+            'quote':' | '.join(item['quote'] for item in items),
+            'links':list(dict.fromkeys(lhs['links']+rhs['links']))}
+
+
+def _positive(value):
+    return type(value) in (float,int) and math.isfinite(value) and value>0
+
+
+def draft_inputs(payload, missing, expected):
+    """Validate and retain editable, explicitly hypothetical assumption recipes."""
+    if not isinstance(payload,dict):
+        return {}
+    payload=payload.get('parameters',payload)
+    if not isinstance(payload,dict):
+        return {}
+    draft={}
+    for key in missing:
+        spec=payload.get(key)
+        unit=spec.get('unit') if isinstance(spec,dict) else None
+        if not isinstance(unit,str) or unit.replace(' ','').casefold()!=expected[key].replace(' ','').casefold() or not _basis(spec):
+            continue
+        # Preserve the existing guard against tonne/kg confusion in direct assumptions.
+        if expected[key].endswith('/tonne') and re.search(r'(?i)(?:/|\bper\s+)(?:kg|kilograms?)\b', _basis(spec)):
+            continue
+        draft[key]=spec
+    return draft
+
+
+def calculate_draft(draft, approved, capacity, validate):
+    """Recalculate estimates from the current basis, propagating provenance and units."""
+    out={}
+    priority={'equipment':0,'labor':1}
+    for key in sorted(draft,key=lambda key:priority.get(key,2)):
+        if key in approved:
+            continue
+        spec=draft[key]
+        basis=_basis(spec)
+        method=spec.get('method')
+        value=spec.get('value')
+        refs=[]
+        driver=None
+        if method=='factor' and key in FACTORS:
+            base, scope=FACTORS[key]
+            driver=approved.get(base) or out.get(base)
+            rate=spec.get('rate')
+            if not driver or not _positive(rate):
+                continue
+            value=driver['value']*rate
+            basis=f"{base} × {rate:g} ({scope}). {basis}"
+        elif method=='quantity_rate' and key in PRODUCTS:
+            quantity, rate=spec.get('quantity'),spec.get('rate')
+            if not all(_positive(x) for x in (quantity,rate)):
+                continue
+            value=quantity*rate
+            basis=f"{PRODUCTS[key][2]}: {quantity:g} × {rate:g}. {basis}"
+        elif method=='scaled_package' and key=='equipment':
+            reference_cost, reference_capacity, exponent=(spec.get(k) for k in
+                ('reference_cost','reference_capacity','exponent'))
+            if not all(_positive(x) for x in (reference_cost,reference_capacity,exponent)):
+                continue
+            ratio=capacity/reference_capacity
+            if not .5<=ratio<=2 or not 0<exponent<=1:
+                continue
+            value=reference_cost*ratio**exponent
+            from assessment_tools import SCALING_METHOD
+            refs=[SCALING_METHOD]
+            basis=f"Hypothetical bare package cost {reference_cost:g} OMR × ({capacity:g}/{reference_capacity:g})^{exponent:g}. {basis}"
+        elif method not in ('direct',None):
+            continue
+        value=validate({'value':value},key)
+        if value is None or not _inapplicable(value,spec):
+            continue
+        low=validate({'value':spec.get('low')},key)
+        high=validate({'value':spec.get('high')},key)
+        given=method in ('direct',None) and low is not None and high is not None and low<=value<=high
+        row={'value':value,'status':'Hypothetical screening assumption','basis':basis,
+             'links':refs,'method':method or 'direct'}
+        if driver:
+            row['depends_on']=[base]
+            row['context_links']=list(dict.fromkeys(driver.get('links',[])+driver.get('context_links',[])))
+        if key in STRESS_INPUTS:
+            row.update(screening_range(key,value,(low,high) if given else None))
+        if value==0:
+            row['status']='Hypothetical screening assumption — explicitly not applicable'
+        out[key]=row
+    return out
+
+
+def screening_range(key, value, bounds=None):
+    """Stress bounds are modeling choices, never statistical confidence intervals."""
+    if bounds:
+        lo,hi=bounds
+        rule='AI-proposed screening bounds; verify with quotes and operating data.'
+        links=[]
+    elif key in CAPITAL:
+        lo,hi=value*.65,value*1.60
+        rule='Illustrative −35%/+60% stress points inspired by AACE early-estimate guidance; no formal estimate classification.'
+        links=[CAPITAL_RANGE_GUIDE]
+    else:
+        lo,hi=value*.80,value*1.20
+        rule='Illustrative ±20% screening bounds; replace with comparable observations when available.'
+        links=[]
+    if key=='utilization':
+        hi=min(hi,1.)
+    return {'low':lo,'high':hi,'range_basis':rule,'range_links':links}
