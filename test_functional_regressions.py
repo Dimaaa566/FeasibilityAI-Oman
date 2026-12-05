@@ -80,3 +80,12 @@ def test_ai_cache_key_includes_model_and_json_mode(monkeypatch):
     cloud_ai._complete('same', False)
     cloud_ai._complete('same', True)
     assert calls[0] != calls[1]
+
+
+def test_nested_location_alias_schema():
+    from location_screen import normalize_assessment
+    r={'id':17,'title':'Special Economic Zone at Duqm','text':'Special Economic Zone at Duqm has a documented electricity supply.'}
+    payload={'results':{'Duqm':{'scores':{'electricity':{'rating':'available','sources':['[17]'],'excerpt':r['text']}}}}}
+    result=evaluate('Special Economic Zone at Duqm',normalize_assessment(payload,'Special Economic Zone at Duqm'),[r])
+    assert result['criteria']['Energy']['score']==10
+    assert result['criteria']['Water']['diagnostic']=='Criterion absent from AI response'

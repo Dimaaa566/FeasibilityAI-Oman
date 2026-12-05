@@ -21,7 +21,7 @@ def remote(k,value=None):
   raise RuntimeError(f'Persistent storage write failed ({r.status_code})')
  return value
 def cached(namespace,key,fn):
- k=fingerprint(['v43-evidence',namespace,key]);DB.parent.mkdir(parents=True,exist_ok=True)
+ k=fingerprint(['v44-schema',namespace,key]);DB.parent.mkdir(parents=True,exist_ok=True)
  durable=namespace in ('capacity_snapshot','stage') and bool(os.getenv('ASSESSMENT_GITHUB_TOKEN') and os.getenv('ASSESSMENT_GITHUB_REPO'))
  with sqlite3.connect(DB,timeout=30) as db:
   db.execute('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
@@ -31,6 +31,7 @@ def cached(namespace,key,fn):
  if value is None:
   value=fn()
   if durable:value=remote(k,value)
+ if namespace == "research" and (not value or not value[0]):return value
  with sqlite3.connect(DB,timeout=30) as db:
   db.execute('INSERT OR IGNORE INTO cache VALUES (?,?)',(k,json.dumps(value,allow_nan=False)))
   return json.loads(db.execute('SELECT value FROM cache WHERE key=?',(k,)).fetchone()[0])

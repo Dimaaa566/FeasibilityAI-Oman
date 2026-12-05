@@ -71,7 +71,7 @@ def run_once(key,fn):
   if key=='investment' and any(k not in result for k in units):
    S['investment_draft']=result
    raise RuntimeError('Partial investment evidence; review missing inputs or retry.')
-  if key=='locations_v43' and not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
+  if key=='locations_v44' and not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
   return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
   if key=='investment' and S.get('investment_draft'):return S['investment_draft']
@@ -146,15 +146,15 @@ elif S.step==1:
    S['location_diagnostics']=result.get('errors',[])
    if not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
    return result
- if st.button('Retry location research',disabled=bool(S.done.get('locations_v43',{}).get('sites')) and any(x['eligible'] for x in S.done.get('locations_v43',{}).get('sites',[]))):
-  S.done.pop('locations_v43',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
+ if st.button('Retry location research',disabled=bool(S.done.get('locations_v44',{}).get('sites')) and any(x['eligible'] for x in S.done.get('locations_v44',{}).get('sites',[]))):
+  S.done.pop('locations_v44',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
  if S.get('location_retry'):
   S.pop('location_retry',None)
-  try:S.done['locations_v43']=locations()
+  try:S.done['locations_v44']=locations()
   except Exception as e:st.error(str(e))
- result=S.done.get('locations_v43')
+ result=S.done.get('locations_v44')
  if result is None and not S.get('location_attempted'):
-  S['location_attempted']=True;result=run_once('locations_v43',locations)
+  S['location_attempted']=True;result=run_once('locations_v44',locations)
  result=result or {};sites=result.get('sites',[]);S.done['locations']={'sites':sites}
  if sites:
   st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")

@@ -85,42 +85,57 @@ def ai(prompt, rows):
     return payload
 
 def normalize_assessment(payload, name):
+    """Accept common nested/list schemas and unambiguous geographic aliases."""
     if not isinstance(payload, dict): return {}
-    data = payload.get('sites', payload.get('assessments', payload))
-    if isinstance(data, list):
-        return next((x for x in data if isinstance(x, dict) and norm(x.get('name', x.get('site', ''))) == norm(name)), {})
-    if isinstance(data, dict):
-        return next((v for k, v in data.items() if norm(k) == norm(name) and isinstance(v, dict)), {})
-    return {}
+    def alias(v):
+        return ' '.join(w for w in norm(v).split() if w not in {'special','economic','free','zone','industrial','city','estate','area','park','at','port','the'})
+    def same(v):
+        return norm(v) == norm(name) or bool(alias(v) and alias(v) == alias(name))
+    def walk(data):
+        if isinstance(data, list):
+            for item in data:
+                result = walk(item)
+                if result is not None: return result
+        elif isinstance(data, dict):
+            if same(data.get('name', data.get('site', data.get('location', data.get('site_name',''))))): return data
+            for k,v in data.items():
+                if same(k) and isinstance(v,dict): return v
+            for k in ('sites','assessments','locations','results','data','assessment'):
+                if k in data:
+                    result=walk(data[k])
+                    if result is not None:return result
+        return None
+    return walk(payload) or {}
 
 def _criterion_map(assessment):
-    raw = assessment.get('criteria', assessment)
+    raw = next((assessment[k] for k in ('criteria','scores','assessment','evaluation','factors') if k in assessment), assessment)
     if isinstance(raw, list):
-        return {norm(x.get('criterion', x.get('name', ''))): x for x in raw if isinstance(x, dict)}
+        return {norm(x.get('criterion', x.get('name', x.get('factor','')))): x for x in raw if isinstance(x, dict)}
     return {norm(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 def evaluate(name, assessment, rows):
     site_rows = [r for r in rows if matches(name, r)]
     byid = {str(r.get('id')): r for r in site_rows}
     submitted = _criterion_map(assessment); criteria = {}; total = coverage = 0
-    aliases = {'environment and safety': ('environment', 'safety')}
+    aliases = {'environment and safety': ('environment', 'safety', 'environmental and safety'), 'feedstock': ('raw materials','feedstock availability'), 'energy': ('electricity','power','energy availability'), 'water': ('water availability','water supply'), 'logistics': ('transport','port access'), 'land': ('land availability','industrial land'), 'incentives': ('tax incentives','government incentives'), 'infrastructure': ('industrial infrastructure','utilities infrastructure')}
     for criterion, weight in WEIGHTS.items():
         keys = (norm(criterion),) + aliases.get(norm(criterion), ())
         item = next((submitted[k] for k in keys if k in submitted), {})
         if not isinstance(item, dict): item = {}
-        status = str(item.get('status', 'unknown')).casefold().strip()
+        status = norm(item.get('status', item.get('rating', item.get('assessment','unknown'))))
         status = {'supported': 'supported', 'adequate': 'supported', 'constraint': 'constraint',
-                  'limited': 'constraint', 'unsuitable': 'unsuitable', 'unsupported': 'unknown',
+                  'limited': 'constraint', 'available': 'supported', 'partially supported': 'constraint', 'not suitable': 'unsuitable', 'suitable': 'supported', 'confirmed': 'supported', 'unsuitable': 'unsuitable', 'unsupported': 'unknown',
                   'unknown': 'unknown'}.get(status, 'unknown')
-        ids = item.get('source_ids', [])
+        ids = item.get('source_ids', item.get('sources', []))
         if not isinstance(ids, list): ids = [ids] if ids is not None else []
         if item.get('source_id') is not None: ids.insert(0, item['source_id'])
-        quote = str(item.get('quote', '')).strip()
+        quote = str(item.get('quote', item.get('excerpt', item.get('evidence_quote','')))).strip()
+        ids = [str(x.get('id', x.get('source_id','')) if isinstance(x,dict) else x).strip('[] ') for x in ids]
         cited = next((byid.get(str(sid)) for sid in ids
                       if byid.get(str(sid)) and quote_ok(quote, byid[str(sid)])), None)
         reason = ''
         if status not in ('supported', 'constraint', 'unsuitable'):
-            reason = 'No supported status returned'
+            reason = 'Criterion absent from AI response' if not item else 'Unrecognized or unknown AI status: ' + str(item.get('status', item.get('rating','missing')))
         elif not cited:
             status = 'unknown'; reason = 'No matching site-specific source and verbatim excerpt'
         score = {'supported': 10, 'constraint': 5, 'unsuitable': 0}.get(status)
@@ -173,7 +188,7 @@ def assess(project, capacity, unit, sources):
     relevant_by_site = {name: [r for r in allrows if matches(name, r)][:12] for name in names}
     combined = list({r['id']: r for group in relevant_by_site.values() for r in group}.values())
     try:
-        batch = ai(f'Assess each individual site {names} for {project} at {capacity} {unit}/year. Return sites array. Each site has exact name and criteria keyed by {list(WEIGHTS)}. For each criterion provide status (supported, constraint, unsuitable, unknown), one source_id, exact verbatim quote from that source, and a concise evidence basis. Assess only what the evidence says; unknown otherwise.', combined)
+        batch = ai(f'Assess each individual site {names} for {project} at {capacity} {unit}/year. Return exactly this JSON structure: {{\"sites\": [{{\"name\": \"EXACT SITE NAME\", \"criteria\": {{\"Energy\": {{\"status\": \"supported\", \"source_id\": 1, \"quote\": \"verbatim excerpt\", \"basis\": \"explanation\"}}}}}}]}}. Example structure only, not evidence. Include every site and each criterion keyed by {list(WEIGHTS)}. For each criterion provide status (supported, constraint, unsuitable, unknown), one source_id, exact verbatim quote from that source, and a concise evidence basis. Assess only what the evidence says; unknown otherwise.', combined)
     except Exception as exc:
         errors.append('Assessment AI: ' + str(exc)); batch = {}
     sites = []
