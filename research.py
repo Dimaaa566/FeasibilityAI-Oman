@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from datetime import datetime, timezone
 from html import unescape
 import re
+import os
 import time
 import requests
 from cache_store import cached
@@ -11,20 +12,20 @@ TIMEOUT = (4, 12)
 
 def _get(url, **kwargs):
     last = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             response = requests.get(url, timeout=TIMEOUT, **kwargs)
             if response.status_code == 429:
                 raise RuntimeError('Public source rate limited (429); other providers retained')
             if response.status_code >= 500:
-                if attempt < 2:
+                if attempt < 1:
                     time.sleep(min(2 ** attempt, 4))
                     continue
             response.raise_for_status()
             return response
         except requests.RequestException as exc:
             last = exc
-            if attempt < 2:
+            if attempt < 1:
                 time.sleep(min(2 ** attempt, 4))
     raise RuntimeError(f"Public source request failed: {last or 'retry limit reached'}")
 
@@ -49,7 +50,7 @@ def web(q):
 
 def scholarly(q):
     response = _get('https://api.openalex.org/works', params={
-        'search': q, 'per-page': 8, 'filter': 'is_oa:true', **({'api_key': __import__('os').environ['OPENALEX_API_KEY']} if __import__('os').getenv('OPENALEX_API_KEY') else {})})
+        'search': q, 'per-page': 8, 'filter': 'is_oa:true', **({'api_key': os.environ['OPENALEX_API_KEY']} if os.getenv('OPENALEX_API_KEY') else {})})
     out = []
     for work in response.json().get('results', []):
         index = work.get('abstract_inverted_index') or {}
@@ -76,14 +77,15 @@ def _queries(project, extra):
         return [q, 'Oman industrial cities free zones special economic zones OPAZ Madayn',
                 f'{project} Oman industrial project location utilities logistics']
     if 'capacity' in extra.lower():
-        return [q, f'{project} commercial plant production capacity annual',
-                f'{project} techno economic assessment plant capacity']
-    return [q, f'{project} Oman {extra} official', f'{project} {extra} technical study']
+        return [f'{project} Oman plant capacity tonnes per year',
+                f'{project} commercial plant production capacity tonnes per year',
+                f'{project} announced plant annual production capacity']
+    return [q, f'{project} Oman {extra}', f'{project} {extra} technical study']
 
 def _collect(project, extra='', deep=False):
     academic = f'{project} production process technology' if 'greenfield commercial manufacturing' in extra.lower() else f'{project} {extra}'
     jobs = [(web, query) for query in _queries(project, extra)] + [(crossref, academic)]
-    if __import__('os').getenv('OPENALEX_API_KEY'):
+    if os.getenv('OPENALEX_API_KEY'):
         jobs.append((scholarly, academic))
     out, errors = [], []
     pool = ThreadPoolExecutor(max_workers=min(6, len(jobs)))
@@ -108,7 +110,12 @@ def _collect(project, extra='', deep=False):
         pool.shutdown(wait=False, cancel_futures=True)
     # Preserve distinct excerpts from a page; they may contain separate facts.
     seen, unique = set(), []
-    for record in sorted(out, key=lambda row: (row['kind'], row['url'], row['text'])):
+    terms=set(re.findall(r'[a-z]{3,}',project.casefold()))-{'production','plant','manufacturing','project'}
+    def priority(row):
+        words=set(re.findall(r'[a-z]{3,}',(row['title']+' '+row['text']).casefold()))
+        capacity_fact=bool(re.search(r'\d[\d,.]*\s*(?:metric\s+)?(?:tonnes?|tons?|ktpa)',row['text'],re.I))
+        return (-len(terms & words), not (capacity_fact and 'capacity' in extra.casefold()), row['url'], row['text'])
+    for record in sorted(out, key=priority):
         key = (record['url'], ' '.join(record['text'].casefold().split()))
         if key not in seen:
             seen.add(key)
@@ -123,5 +130,5 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = ['research-v2', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v3', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))
