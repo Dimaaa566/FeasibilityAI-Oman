@@ -1,1 +1,31 @@
-[{"topic":"Corporate tax and VAT","url":"https://taxoman.gov.om/","condition":"Verify current rates, exemptions and recoverability with Tax Authority; no verified rate bundled."},{"topic":"Customs","url":"https://www.customs.gov.om/","condition":"Verify HS code and origin-specific treatment."},{"topic":"Industrial estates","url":"https://madayn.om/","condition":"Confirm plot, rental and utilities with operator."},{"topic":"Economic and free zones","url":"https://opaz.gov.om/","condition":"Confirm eligibility and zone-specific incentives."},{"topic":"Electricity and water","url":"https://apsr.om/","condition":"Verify customer category, tariff year and connection charges."}]
+[
+  {
+    "topic": "Standard corporate income tax and VAT",
+    "url": "https://tms.taxoman.gov.om/portal/tax-rate",
+    "condition": "General commercial corporate income tax is 15% of net taxable income. Standard VAT is 5% on most goods and services. Exceptions apply. Confirm the project classification and recoverable VAT before approval. Checked 5 December 2026.",
+    "parameters": {
+      "tax": 0.15,
+      "vat": 0.05
+    }
+  },
+  {
+    "topic": "Customs",
+    "url": "https://www.customs.gov.om/",
+    "condition": "Verify HS code and origin-specific treatment."
+  },
+  {
+    "topic": "Industrial estates",
+    "url": "https://madayn.om/",
+    "condition": "Confirm plot, rental and utilities with operator."
+  },
+  {
+    "topic": "Economic and free-zone incentives",
+    "url": "https://opaz.gov.om/en/support/faq",
+    "condition": "OPAZ describes exemptions for qualifying companies. Confirm eligibility, applicable activities, duration, domestic-market treatment and zone terms individually. Checked 5 December 2026."
+  },
+  {
+    "topic": "Electricity and water",
+    "url": "https://apsr.om/",
+    "condition": "Verify customer category, tariff year and connection charges."
+  }
+]

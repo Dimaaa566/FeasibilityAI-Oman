@@ -2,8 +2,12 @@ import math
 import numpy_financial as nf
 # All money in OMR; rates are fractions. Constant real annual operations.
 def calculate(a):
- q=a['capacity']*a['utilization']; n=int(a['years']); d=a['discount'];
- if any(not isinstance(v,(int,float)) or not math.isfinite(v) or v<0 for v in a.values()): raise ValueError('Inputs must be finite nonnegative numbers')
+ if any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<0 for v in a.values()):
+  raise ValueError('Inputs must be finite nonnegative numbers')
+ if any(int(a[k]) != a[k] for k in ('years','loan_years','tax_holiday')):
+  raise ValueError('Project, loan and tax holiday periods must be whole years')
+ q=a['capacity']*a['utilization']; n=int(a['years']); d=a['discount']
+ if n>100 or not 0<a['hours']<=8760: raise ValueError('Use at most 100 project years and 1–8760 hours per year')
  if any(a[k]>1 for k in ('utilization','import_share','customs','contingency','vat','vat_recovery','tax','debt_share','interest','discount')): raise ValueError('Rates must be fractions')
  if a['debt_share'] and not 1<=a['loan_years']<=n: raise ValueError('Loan term must fit project lifetime')
  if q<=0 or n<1 or d<0: raise ValueError('Positive output and lifetime required')
@@ -30,5 +34,6 @@ def calculate(a):
   mid=(lo+hi)/2
   if npv_price(mid)<0:lo=mid
   else:hi=mid
+ msp=0.0 if npv_price(0)>=0 else (lo+hi)/2
  irr=float(nf.irr(project)); margin=a['price']+a['byproduct']-variable_unit
- return {'TCI (OMR)':tci,'Annual fixed OPEX (OMR)':fixed,'Annual variable OPEX (OMR)':variable,'Annual revenue (OMR)':revenue,'Annual net profit, year 1 (OMR)':profits[0],'Unit production cost (OMR/unit)':(variable+fixed+dep)/q,'MSP, NPV=0 (OMR/unit)':(lo+hi)/2,'NPV, project (OMR)':float(nf.npv(d,project)),'IRR, project (%)':irr*100 if math.isfinite(irr) else None,'ROI, year 1 project (%)':100*(revenue-variable-fixed-dep-max(0,revenue-variable-fixed-dep)*(0 if a['tax_holiday'] else a['tax']))/tci,'Simple payback (years)':payback(project,0),'Discounted payback (years)':payback(project,d),'Break-even output (units/year)':(fixed+dep)/margin if margin>0 else None,'Equity NPV (OMR)':float(nf.npv(d,equity)),'Annual output':q},rows
+ return {'TCI (OMR)':tci,'Annual fixed OPEX (OMR)':fixed,'Annual variable OPEX (OMR)':variable,'Annual revenue (OMR)':revenue,'Annual net profit, year 1 (OMR)':profits[0],'Unit production cost (OMR/unit)':(variable+fixed+dep)/q,'MSP, NPV=0 (OMR/unit)':msp,'NPV, project (OMR)':float(nf.npv(d,project)),'IRR, project (%)':irr*100 if math.isfinite(irr) else None,'ROI, year 1 project (%)':100*(revenue-variable-fixed-dep-max(0,revenue-variable-fixed-dep)*(0 if a['tax_holiday'] else a['tax']))/tci,'Simple payback (years)':payback(project,0),'Discounted payback (years)':payback(project,d),'Break-even output (units/year)':(fixed+dep)/margin if margin>0 else None,'Equity NPV (OMR)':float(nf.npv(d,equity)),'Annual output':q},rows

@@ -14,7 +14,9 @@ def _get(url, **kwargs):
     for attempt in range(3):
         try:
             response = requests.get(url, timeout=TIMEOUT, **kwargs)
-            if response.status_code == 429 or response.status_code >= 500:
+            if response.status_code == 429:
+                raise RuntimeError('Public source rate limited (429); other providers retained')
+            if response.status_code >= 500:
                 if attempt < 2:
                     time.sleep(min(2 ** attempt, 4))
                     continue
@@ -26,11 +28,11 @@ def _get(url, **kwargs):
                 time.sleep(min(2 ** attempt, 4))
     raise RuntimeError(f"Public source request failed: {last or 'retry limit reached'}")
 
-def web(q):
+def _web(q):
     """Use free DDGS providers; return first usable result set with bounded fallback."""
     from ddgs import DDGS
     errors = []
-    for backend in ('auto', 'bing', 'duckduckgo'):
+    for backend in ('duckduckgo', 'brave', 'bing'):
         try:
             rows = list(DDGS(timeout=6).text(q, max_results=8, backend=backend))
             good = [{'title': x.get('title', ''), 'url': x.get('href', ''),
@@ -42,9 +44,12 @@ def web(q):
             errors.append(str(exc))
     raise RuntimeError('; '.join(errors) or 'No search results returned')
 
+def web(q):
+    return cached('web_query', ' '.join(q.casefold().split()), lambda: _web(q))
+
 def scholarly(q):
     response = _get('https://api.openalex.org/works', params={
-        'search': q, 'per-page': 8, 'filter': 'is_oa:true'})
+        'search': q, 'per-page': 8, 'filter': 'is_oa:true', **({'api_key': __import__('os').environ['OPENALEX_API_KEY']} if __import__('os').getenv('OPENALEX_API_KEY') else {})})
     out = []
     for work in response.json().get('results', []):
         index = work.get('abstract_inverted_index') or {}
@@ -65,6 +70,8 @@ def crossref(q):
 
 def _queries(project, extra):
     q = f'{project} {extra}'.strip()
+    if 'greenfield commercial manufacturing' in extra.lower():
+        return [f'{project} production process technologies', f'{project} process flow equipment', f'{project} technology alternatives review']
     if 'industrial zones' in extra.lower() or 'industrial estates' in extra.lower():
         return [q, 'Oman industrial cities free zones special economic zones OPAZ Madayn',
                 f'{project} Oman industrial project location utilities logistics']
@@ -74,8 +81,10 @@ def _queries(project, extra):
     return [q, f'{project} Oman {extra} official', f'{project} {extra} technical study']
 
 def _collect(project, extra='', deep=False):
-    jobs = [(web, query) for query in _queries(project, extra)] + [
-        (scholarly, f'{project} {extra}'), (crossref, f'{project} {extra}')]
+    academic = f'{project} production process technology' if 'greenfield commercial manufacturing' in extra.lower() else f'{project} {extra}'
+    jobs = [(web, query) for query in _queries(project, extra)] + [(crossref, academic)]
+    if __import__('os').getenv('OPENALEX_API_KEY'):
+        jobs.append((scholarly, academic))
     out, errors = [], []
     pool = ThreadPoolExecutor(max_workers=min(6, len(jobs)))
     futures = {pool.submit(fn, query): (fn.__name__, query) for fn, query in jobs}
@@ -99,7 +108,7 @@ def _collect(project, extra='', deep=False):
         pool.shutdown(wait=False, cancel_futures=True)
     # Preserve distinct excerpts from a page; they may contain separate facts.
     seen, unique = set(), []
-    for record in out:
+    for record in sorted(out, key=lambda row: (row['kind'], row['url'], row['text'])):
         key = (record['url'], ' '.join(record['text'].casefold().split()))
         if key not in seen:
             seen.add(key)
@@ -114,5 +123,5 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = [str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v2', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))
