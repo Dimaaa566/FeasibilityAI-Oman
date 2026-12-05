@@ -1,5 +1,5 @@
 """Validate structured, evidence-backed technology comparison rows."""
-REQUIRED_FIELDS = ('technology', 'maturity', 'efficiency', 'cost_basis', 'resource_needs', 'limitations', 'quote', 'source_ids')
+REQUIRED_FIELDS = ('technology', 'maturity', 'efficiency', 'cost_basis', 'operating_cost', 'resource_needs', 'scalability', 'environmental_performance', 'limitations', 'quote', 'source_ids')
 
 def normalize_comparisons(payload, source_ids):
     """Flatten stage alternatives, retaining only options citing known source IDs and quotes."""
