@@ -5,8 +5,12 @@ import os
 import random
 import re
 import time
+import math
+from threading import Lock
 import requests
 from cache_store import cached
+
+_PROVIDER_LOCK = Lock()
 
 
 def configuration():
@@ -49,7 +53,9 @@ def _complete_uncached(prompt, json_mode=False):
                 delay = float(response.headers.get('Retry-After', 2 ** attempt))
             except (TypeError, ValueError):
                 delay = 2 ** attempt
-            time.sleep(min(max(delay, 0), 8) + random.uniform(0, .2))
+            if not math.isfinite(delay) or delay > 45:
+                raise RuntimeError('Groq quota is temporarily exhausted. Wait for the provider quota to reset before retrying.')
+            time.sleep(max(delay, 0) + random.uniform(0, .2))
             continue
         if response.status_code >= 500 and attempt < 2:
             time.sleep(2 ** attempt)
@@ -73,8 +79,9 @@ def _complete(prompt, json_mode=False):
     _, model, base = configuration()
     fingerprint = hashlib.sha256(json.dumps(
         [base, model, bool(json_mode), str(prompt)], ensure_ascii=False).encode()).hexdigest()
-    return cached('ai_completion', fingerprint,
-                  lambda: _complete_uncached(prompt, json_mode))
+    with _PROVIDER_LOCK:
+        return cached('ai_completion', fingerprint,
+                      lambda: _complete_uncached(prompt, json_mode))
 
 
 def complete(prompt, json_mode=False):

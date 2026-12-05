@@ -96,7 +96,9 @@ def run_once(key,fn):
   try:
    S.done[key]=cached('stage',[key,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
-  except Exception as e:st.error('Research/AI request failed: '+str(e))
+  except Exception as e:
+   S[key+'_error']=str(e)
+   if key!='engineering_v2':st.error('Research/AI request failed: '+str(e))
  return S.done.get(key)
 def metrics(a):
  try:return calculate(a)
@@ -115,8 +117,8 @@ def show(m):
  label,color=verdict(m);getattr(st,color)(label)
  if m:st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
- S.done={};S.a={};S.basis={};S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.2 evidence assessment')
+ S.done={};S.a={};S.basis={};S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.3 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -195,7 +197,7 @@ elif S.step==1:
   if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
    if S.site!=site:
     for k in ['engineering','engineering_v2','investment','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
-    S.a={};S.basis={};S.route=None;S.pop('investment_draft',None);S.pop('scenario_draft',None)
+    S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.site=site;S.location_supported=bool(winner and site==winner['name'] and all(winner['lower']>x['upper'] for x in sites if x is not winner));go(2)
   for err in result.get('errors',[]):st.caption(err)
  else:st.warning('No supported individual location assessment yet. Retry research.')
@@ -203,7 +205,7 @@ elif S.step==1:
   manual_site=st.text_input('Provisional industrial location')
   if st.button('Use provisional location',disabled=not manual_site.strip()):
    for key in ('engineering','engineering_v2','investment','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
-   S.a={};S.basis={};S.route=None;S.pop('investment_draft',None);S.pop('scenario_draft',None)
+   S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.site=manual_site.strip();S.location_supported=False;go(2)
 elif S.step==2:
  def engineering():
@@ -212,7 +214,11 @@ elif S.step==2:
   if not rr:raise RuntimeError('No engineering sources retrieved. Check search diagnostics and retry.')
   result=ask(f'For {S.project}, compare documented technologies for every major production stage, including alternative equipment technologies and maturity, efficiency, cost and resource needs. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, resource_needs, limitations, exact quote and source_ids. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Provide integrated alternative configurations with stage-specific technology choices in their names. Return routes array with name, basis, quote, source_ids, equipment list, limitations; risks array with hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
   return {'routes':[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')], 'stages':items(result,'stages'), 'risks':items(result,'risks')}
- result=run_once('engineering_v2',engineering) or {};routes=[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')]
+ if not S.get('engineering_attempted'):
+  S.engineering_attempted=True;S.pop('engineering_v2_error',None)
+  run_once('engineering_v2',engineering)
+ if S.get('engineering_v2_error'):st.error(S['engineering_v2_error'])
+ result=S.done.get('engineering_v2',{});routes=[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')]
  from technology import normalize_comparisons
  comparisons=normalize_comparisons(result,[row['id'] for row in S.sources])
  comparisons=[row for row in comparisons if evidence({'quote':row['Quote'],'source_ids':row['Source IDs']})]
@@ -233,7 +239,8 @@ elif S.step==2:
     S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
    S.route=r['name'];S.route_supported=bool(evidence(r) and comparisons);S.done['engineering']=result;go(3)
  else:st.warning('No documented route found.');
- if st.button('Retry engineering research'):S.done.pop('engineering_v2',None);st.rerun()
+ if st.button('Retry engineering research'):
+  S.done.pop('engineering_v2',None);S.pop('engineering_attempted',None);st.rerun()
  with st.expander('Enter a provisional route'):
   manual_route=st.text_input('Provisional process route')
   if st.button('Use provisional route',disabled=not manual_route.strip()):
