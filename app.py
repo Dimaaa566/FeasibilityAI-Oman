@@ -308,10 +308,10 @@ elif S.step==3:
    if invalid:st.error('Invalid numeric inputs: '+', '.join(invalid))
  else:invalid=[]
  missing=[k for k in units if k not in proposed];st.write('Missing evidence:',', '.join(missing) or 'None')
- if missing and st.button('Continue with incomplete evidence — no economic verdict'):
+ if missing and st.button('Review economic evidence gaps'):
   S.basis=dict(proposed);S.a={}
   for key in ('recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
-  go(6)
+  go(4)
  if missing and st.button('Search missing parameters again'):
   try:
    for group in [missing[i:i+8] for i in range(0,len(missing),8)]:
@@ -328,11 +328,15 @@ elif S.step==3:
 elif S.step==4:
  m,rows=metrics(S.a);show(m)
  if m:st.line_chart(pd.DataFrame(rows).set_index('year')[['project_cash','equity_cash','cumulative']])
- else:st.warning('Missing or invalid inputs prevent reliable economic calculation. Go back to research missing evidence.')
- if st.button('Continue to sensitivity & risk',type='primary',disabled=not m):go(5)
+ else:
+  st.warning('Economic indicators are unavailable because required inputs are missing or invalid.')
+  gaps=[{'Input':key,'Unit':unit} for key,unit in units.items() if key not in S.basis]
+  if gaps:st.dataframe(pd.DataFrame(gaps),hide_index=True)
+ if st.button('Continue to sensitivity & risk',type='primary'):go(5)
 elif S.step==5:
- m,_=metrics(S.a);spread=st.slider('Illustrative stress variation (%)',5,40,20)/100;sc=[]
+ m,_=metrics(S.a);sc=[]
  if m:
+  spread=st.slider('Illustrative stress variation (%)',5,40,20)/100
   for name,f in [('Pessimistic',-spread),('Base',0),('Optimistic',spread)]:
    b=dict(S.a);b['price']*=1+f
    for k in ['equipment','raw','tariff']:b[k]*=1-f
@@ -346,11 +350,15 @@ elif S.step==5:
     mm,_=metrics(b)
     if mm:sens.append({'Parameter':k,'Change':f,'NPV':mm['NPV, project (OMR)']})
   st.dataframe(pd.DataFrame(sens));st.bar_chart(pd.DataFrame(sens).pivot(index='Parameter',columns='Change',values='NPV'));S.done['scenarios']=sc;S.done['sensitivity']=sens
+ else:
+  st.warning('Quantitative scenarios and sensitivity require a complete approved economic baseline.')
+  if S.basis:
+   st.write('Review unresolved inputs before testing project economics:', ', '.join(k for k in units if k not in S.basis))
  for r in S.done.get('engineering',{}).get('risks',[]):
   if isinstance(r,dict):
    st.write(r.get('hazard'),r.get('mitigation'));links(evidence(r))
    if not evidence(r):st.caption('Conceptual risk — requires engineering review.')
- if st.button('Continue to final decision',type='primary',disabled=not m):go(6)
+ if st.button('Continue to final decision',type='primary'):go(6)
 else:
  m,rows=metrics(S.a);show(m)
  def recommendations():
