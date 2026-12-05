@@ -41,3 +41,11 @@ def test_what_if_tornado_and_new_cost_lines(case):
         'Installed CAPEX','Controllable OPEX','Selling price','Nameplate capacity','Utilization',
         'Raw material cost','Utility prices','Discount rate'}
     assert all(math.isfinite(row['High input']) for row in drivers)
+
+
+def test_foreign_capacity_is_only_a_comparison():
+    from assessment_tools import local_capacity_source
+
+    assert not local_capacity_source({'url': 'https://wwd.com/polyester', 'text': 'Annual capacity of 600,000 tonnes in China.'})
+    assert local_capacity_source({'url': 'https://opaz.gov.om/en/news', 'text': '100,000 tonnes per year.'})
+    assert local_capacity_source({'url': 'https://example.org/industry', 'text': 'The facility is based in Sohar.'})

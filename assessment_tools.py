@@ -67,3 +67,18 @@ def stress(approved, spread):
         vary(scenario, COST_GROUPS['Installed CAPEX'] + COST_GROUPS['Controllable OPEX'], 1 - direction * spread)
         scenarios.append({'Scenario': label, **calculate(scenario)[0]})
     return scenarios, drivers
+
+
+def local_capacity_source(record):
+    """Distinguish an Oman capacity source from a foreign comparison."""
+    import re
+    from urllib.parse import urlsplit
+
+    host = (urlsplit(record.get('url', '')).hostname or '').casefold()
+    text = record.get('title', '') + ' ' + record.get('text', '')
+    official = host.endswith('.gov.om') or host in {
+        'investoman.om', 'www.investoman.om', 'suharinvest.om', 'www.suharinvest.om',
+        'madayn.om', 'www.madayn.om',
+    }
+    locations = r'\b(?:oman|omani|duqm|sohar|suhar|salalah|rusayl|muscat|sur industrial|nizwa|samail)\b'
+    return official or bool(re.search(locations, text, flags=re.I))

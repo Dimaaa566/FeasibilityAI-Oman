@@ -1,7 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
-from assessment_tools import NPV, SCALING_METHOD, scale_cost, stress, what_if
+from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, scale_cost, stress, what_if
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
 from printable import render_report
@@ -123,7 +123,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.4 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.4.1 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -152,21 +152,28 @@ if S.step==0:
 
   def capacity_snapshot():
    rr=research('commercial plant annual production capacity '+u)
-   result=ask(f'Find published annual capacity benchmarks for {p} in {u}/year. Return an options array containing up to three directly stated annual capacities with value, quote, source_ids and basis. Include the exact capacity and annual unit in the quote. Do not average or convert unsupported quantities. Prefer comparable operating scale, not the largest announced expansion. Explain limitations; no unsupported Oman demand or export figures.',rr)
+   result=ask(f'Find published annual capacity benchmarks for {p} in {u}/year. Return an options array containing up to three directly stated annual capacities with value, quote, source_ids and basis. Include the exact capacity and annual unit in the quote. Do not average or convert unsupported quantities. Prioritize a directly comparable plant in Oman. Only include a foreign comparator if no Oman capacity is available. Prefer one installation of comparable technology and market scale over aggregate company totals or the largest planned expansion. Explain limitations; no unsupported Oman demand or export figures.',rr)
    valid=[x for x in items(result,'options') if number(x,'capacity') and evidence(x) and numeric_quote(number(x,'capacity'),str(x.get('quote','')))]
+   for item in valid:
+    item['local']=any(local_capacity_source(row) for row in evidence(item))
+   valid.sort(key=lambda item:not item['local'])
    if not valid:raise RuntimeError('No supported capacity benchmark; retry live research.')
    return {'result':{'options':valid[:1]},'sources':list(S.sources)}
   try:
-   saved=cached('capacity_snapshot',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
+   saved=cached('capacity_snapshot_v54',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
   except Exception as e:st.error(str(e))
- options=[]
+ options=[];local_benchmark=False
  for item in (S.done.get('capacity_suggestion',{}).get('options',[]) if (p,u)==(S.project,S.unit) else []):
   v=number(item,'capacity');rs=evidence(item)
   if v and rs:
-   options.append(v);st.metric('Recommended annual capacity',f'{v:,.0f} {u}/year');st.markdown('**Capacity justification**');st.write(item.get('basis'));
+   local_benchmark=bool(item.get('local'))
+   options.append(v);st.metric('Oman capacity benchmark' if local_benchmark else 'International comparison only',f'{v:,.0f} {u}/year')
+   st.markdown('**Capacity justification**');st.write(item.get('basis'))
+   if not local_benchmark:st.warning('No applicable Oman capacity was verified. Enter a project design basis or approve this comparison provisionally.')
    with st.expander('Supporting evidence'):st.write(item.get('quote'));links(refs(item))
  chosen=options[0] if options else None
- if chosen and st.button('Use recommended capacity'):
+ adopt=local_benchmark or (bool(chosen) and st.checkbox('Use the international comparison as a provisional design basis'))
+ if chosen and st.button('Use recommended capacity',disabled=not adopt):
   item=S.done['capacity_suggestion']['options'][0]
   S['apply_capacity']=float(chosen);S['capacity_candidate']={'project':p,'unit':u,'value':chosen,'links':[row['url'] for row in evidence(item)]};st.rerun()
  if 'capacity_suggestion' in S.done and not options:st.warning('No matching capacity benchmark found. Retry or enter your target capacity.')
@@ -484,6 +491,7 @@ with st.sidebar.expander('Ask FeasibilityAI',expanded=True):
  history=S.setdefault('assistant_history',[])
  for turn in history[-5:]:
   st.markdown('**'+turn['question']+'**')
+  if not turn['claims']:st.caption('Search did not return evidence sufficient to validate an answer.')
   for claim in turn['claims']:
    st.write(claim.get('answer'))
    links(evidence(claim))
@@ -492,7 +500,8 @@ with st.sidebar.expander('Ask FeasibilityAI',expanded=True):
   try:
    rr=research(q)
    answer=ask(f'Project {S.project}; capacity {S.capacity}; site {S.site}; technology {S.route}; approved inputs {S.a}; past questions {[t["question"] for t in history[-4:]]}. Answer {q}. Return claims array with answer, quote, source_ids. Refer to web evidence only for external claims. Use the numerical what-if tool for recalculation.',rr)
-   history.append({'question':q,'claims':[claim for claim in items(answer,'claims') if evidence(claim)]})
+   claims=[claim for claim in items(answer,'claims') if evidence(claim)]
+   history.append({'question':q,'claims':claims})
    st.rerun()
   except Exception as exc:st.warning(str(exc))
  if S.a:
