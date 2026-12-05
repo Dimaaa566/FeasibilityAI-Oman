@@ -212,3 +212,38 @@ def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
     key = ['research-v552', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))
+
+
+def trade_report_excerpts(codes):
+    """Fetch World Bank aggregate Oman export excerpts for checked HS inputs."""
+    if not isinstance(codes,list):
+        return []
+    valid=list(dict.fromkeys(x for x in codes if isinstance(x,str) and re.fullmatch(r'\d{6}',x)))[:2]
+    if not valid:
+        return []
+    today=datetime.now(timezone.utc).year
+
+    def fetch(params):
+        code,year=params
+        url=f'https://wits.worldbank.org/trade/comtrade/en/country/OMN/year/{year}/tradeflow/Exports/partner/ALL/product/{code}'
+        def run():
+            try:
+                with requests.get(url,stream=True,timeout=(3,5),allow_redirects=False) as response:
+                    if response.status_code!=200 or 'html' not in response.headers.get('Content-Type','').lower():
+                        return []
+                    content=bytearray()
+                    for block in response.iter_content(8192):
+                        content.extend(block)
+                        if len(content)>=100000:break
+                text=' '.join(unescape(re.sub(r'<[^>]+>',' ',content.decode('utf-8','replace'))).split())
+                line=re.search(r'Oman exports of .{10,190}? was \$[\d,.]+K and quantity [\d,.]+\s*Kg\b',text,re.I)
+                if line:
+                    return [{'url':url,'title':f'World Bank WITS · Oman exports · HS {code} · {year}',
+                             'kind':'World Bank trade excerpt','text':line[0]}]
+            except requests.RequestException:
+                pass
+            return []
+        return cached('wits_public_export',url,run)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return [row for rows in pool.map(fetch,[(code,year) for code in valid for year in (today-1,today-2)]) for row in rows]

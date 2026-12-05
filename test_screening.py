@@ -54,3 +54,39 @@ def test_screening_scenarios_use_approved_bounds_and_keep_baseline():
     assert scenarios[0][NPV]==calculate({**approved,'price':price*.7,'equipment':approved['equipment']*1.7})[0][NPV]
     assert scenarios[0][NPV]<scenarios[1][NPV]<scenarios[2][NPV]
     assert screening_range('utilization',.95)['high']==1
+
+
+def test_minor_consumables_allowance_recalculates_without_defaulting_unknown_to_zero():
+    assert 'other' not in calculate_draft({}, {'raw':{'value':100}}, 1000, validate)
+    base={'raw':{'value':100}, 'logistics':{'value':20}}
+    addon=calculate_draft({},base,1000,validate)['other']
+    assert addon['value']==2.4 and addon['depends_on']==['raw','logistics']
+    assert addon['status']=='Hypothetical screening assumption'
+    assert calculate_draft({}, {**base,'raw':{'value':200}},1000,validate)['other']['value']==4.4
+
+
+def test_trade_candidates_fetch_only_fixed_world_bank_url(monkeypatch):
+    import research
+    from evidence_costs import export_price_comparisons
+
+    calls=[]
+    class Response:
+        status_code=200
+        headers={'Content-Type':'text/html'}
+        def __enter__(self): return self
+        def __exit__(self,*args): return None
+        def iter_content(self,_):
+            yield b'<p>Oman exports of Cartons, boxes and cases, of corrugated paper was $7,934.52K and quantity 8,550,640Kg.</p>'
+
+    def fetch(url, **kwargs):
+        calls.append(url)
+        assert kwargs['allow_redirects'] is False
+        return Response()
+    monkeypatch.setattr(research.requests,'get',fetch)
+    monkeypatch.setattr(research,'cached',lambda _,key,fn:fn())
+    rows=research.trade_report_excerpts(['481910','481910','https://example.test'])
+    assert len(rows)==len(calls)==2
+    assert all(url.startswith('https://wits.worldbank.org/') and url.endswith('/481910') for url in calls)
+    offers=export_price_comparisons('Corrugated cardboard boxes','tonne',rows)
+    assert len(offers)==1 and len(offers[0]['range_links'])==2
+    assert round(offers[0]['value'],2)==356.79

@@ -59,7 +59,7 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
     if json_mode:
         payload['response_format'] = {'type': 'json_object'}
     if is_groq:
-        payload['max_completion_tokens'] = 3200
+        payload['max_completion_tokens'] = 2300 if 'hypothetical screening assumptions' in str(prompt) else 3200
         if model in ('openai/gpt-oss-20b','openai/gpt-oss-120b'):
             payload['reasoning_effort'] = 'low'
     for attempt in range(3):

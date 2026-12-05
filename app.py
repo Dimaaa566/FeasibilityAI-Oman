@@ -183,7 +183,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.1 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.2 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -427,7 +427,7 @@ elif S.step==3:
      st.rerun()
  proposed.update(S.done.get('additional_cost_evidence',{}))
  proposed.update(S.done.get('approved_estimates',{}))
- st.caption('Review each value, its source and scope. Commercial cost gaps remain visible.')
+ st.caption('Published observations and separately approved references. Preliminary screening estimates appear below.')
  active_units=legacy_units if S.get('case') in cases else units
  table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence'),'Basis':proposed.get(k,{}).get('basis',''),'Reference':'; '.join(proposed.get(k,{}).get('links',[]))} for k,u in active_units.items()];st.dataframe(pd.DataFrame(table),hide_index=True)
  missing=[k for k in active_units if k not in proposed]
@@ -458,7 +458,8 @@ elif S.step==3:
     st.rerun()
  def build_screening():
   # Benchmarks are conditional proposals until the user adopts the screening basis.
-  seed={}
+  previous=S.get('investment_draft',{})
+  seed=dict(previous.get('seed',{}))
   market=export_price_comparisons(S.project,S.unit,S.sources)
   if 'price' in missing and len(market)==1:
    seed['price']={**market[0]}
@@ -474,25 +475,32 @@ elif S.step==3:
                   'range_basis':'Spread across connection voltages in the published flat schedule.'}
   remaining=[key for key in missing if key not in seed]
   expected={key:units[key].replace('unit',S.unit) for key in remaining}
+  additions=dict(previous.get('recipes',{}))
+  retained=calculate_draft(additions,{**proposed,**seed},S.capacity,number)
+  pending=[key for key in remaining if key not in retained]
   known={key:round(item['value'],7) for key,item in {**proposed,**seed}.items()}
   selected=S.done.get('engineering',{}).get('selected_route') or {}
   route_context={k:selected[k] for k in ('equipment','process_blocks','resource_requirements') if k in selected}
   excerpts=sorted(S.sources,key=lambda row: (not bool(re.search(r'\b(?:OMR|USD|kWh|tonnes?|utilization)\b',row['text'],re.I)),row['id']))[:5]
   context=f'{S.project} in {S.site}. Route: {S.route}; capacity {S.capacity:g} {S.unit}/year. Engineering context: {str(route_context)[:1600]}. Existing values: {known}.'
-  additions={}
   groups=[
-   [k for k in remaining if k in {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share','raw','energy','water','gas','labor','maintenance','land','overhead','logistics','waste','other'}],
-   [k for k in remaining if k not in {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share','raw','energy','water','gas','labor','maintenance','land','overhead','logistics','waste','other'}],
+   [k for k in pending if k in {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share','raw','energy','water','gas','labor','maintenance','land','overhead','logistics','waste','other'}],
+   [k for k in pending if k not in {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share','raw','energy','water','gas','labor','maintenance','land','overhead','logistics','waste','other'}],
   ]
   for keys in groups:
    if not keys:continue
    try:
-    payload=ask(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Example: {{"labor": {{"unit":"OMR/year","value":120000,"method":"direct","basis":"Illustrative only."}}}}. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For raw, logistics, labor or waste prefer quantity_rate: quantity and rate with explicit units in basis. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. Do not describe assumptions as measured values or cite unsupported claims.',excerpts)
+    payload=ask(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Example: {{"labor": {{"unit":"OMR/year","value":120000,"method":"direct","basis":"Illustrative only."}}}}. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For raw, logistics, labor or waste prefer quantity_rate: quantity and rate with explicit units in basis. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts.',excerpts)
     additions.update(draft_inputs(payload,keys,expected))
+    if 'price' in keys and 'price' not in seed:
+     from research import trade_report_excerpts
+     trade_rows=register_evidence(trade_report_excerpts(payload.get('trade_hs')),[])
+     offers=export_price_comparisons(S.project,S.unit,trade_rows)
+     if len(offers)==1:seed['price']=offers[0]
    except RuntimeError as exc:st.warning(str(exc))
   first=calculate_draft(additions,{**proposed,**seed},S.capacity,number)
-  gaps=[key for key in remaining if key not in first]
-  if gaps and len(gaps)<=12:
+  gaps=[key for key in remaining if key not in first and key not in seed]
+  if gaps and len(gaps)<=20:
    try:
     payload=ask(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in gaps} }. Use direct numeric value, exact unit, and short project-specific basis for each key. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }.',[])
     additions.update(draft_inputs(payload,gaps,expected))

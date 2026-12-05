@@ -155,6 +155,16 @@ def calculate_draft(draft, approved, capacity, validate):
         if value==0:
             row['status']='Hypothetical screening assumption — explicitly not applicable'
         out[key]=row
+    if 'other' not in approved and 'other' not in out:
+        scoped={**out,**approved}
+        if all(name in scoped for name in ('raw','logistics')):
+            base=sum(scoped[name]['value'] for name in ('raw','logistics'))
+            if _positive(base):
+                # An explicit supplemental testing allowance, subject to adoption.
+                out['other']={'value':base*.02,'status':'Hypothetical screening assumption',
+                              'basis':'2% of feed and outbound freight as a preliminary minor consumables allowance. Exclude any consumables already included in other lines and replace with an itemized estimate.',
+                              'links':[],'method':'factor','depends_on':['raw','logistics'],
+                              **screening_range('other',base*.02)}
     return out
 
 
