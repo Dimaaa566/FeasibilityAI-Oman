@@ -18,7 +18,7 @@ def test_linked_equipment_and_cost_lines_recalculate_with_approved_driver():
         'equipment': dict(unit='OMR', method='scaled_package', reference_cost=1000, reference_capacity=500,
                           exponent=.6, basis='Hypothetical comparable dry process equipment package.'),
         'installation': dict(unit='OMR', method='factor', rate=.25, basis='Installation work, excluding civil.'),
-        'raw': dict(unit='OMR/tonne', method='quantity_rate', quantity=1.1, rate=90,
+        'raw': dict(unit='OMR/tonne', method='quantity_rate', quantity=1.1, rate=90, quantity_unit='tonne/tonne', rate_unit='OMR/tonne',
                     basis='1.1 tonne feed per tonne of product at 90 OMR per tonne feed.'),
         'waste': dict(unit='OMR/tonne', value=0, basis='The status and disposal cost are unknown.'),
     }
@@ -90,3 +90,20 @@ def test_trade_candidates_fetch_only_fixed_world_bank_url(monkeypatch):
     offers=export_price_comparisons('Corrugated cardboard boxes','tonne',rows)
     assert len(offers)==1 and len(offers[0]['range_links'])==2
     assert round(offers[0]['value'],2)==356.79
+
+
+def test_annual_quantities_do_not_pass_as_per_tonne_costs():
+    draft={'raw':{'unit':'OMR/tonne','method':'quantity_rate','quantity':30000,
+                  'quantity_unit':'tonne/year','rate':120,'rate_unit':'OMR/tonne',
+                  'basis':'Annual feed for the project.'}}
+    assert not draft_inputs(draft,['raw'],{'raw':'OMR/tonne'})
+    draft['raw']['quantity_unit']='tonne/tonne'
+    result=calculate_draft(draft,{'price':{'value':120}},30000,validate)
+    assert 'raw' not in result
+
+
+def test_inactive_utility_rate_has_explicit_provenance():
+    base={'gas':{'value':0,'status':'Hypothetical screening assumption — explicitly not applicable'}}
+    item=calculate_draft({},base,36000,validate)['gas_price']
+    assert item['value']==0 and item['method']=='inactive' and item['depends_on']==['gas']
+    assert 'gas_price' not in calculate_draft({}, {'gas':{'value':.1}},36000,validate)

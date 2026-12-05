@@ -91,6 +91,12 @@ def draft_inputs(payload, missing, expected):
         unit=spec.get('unit') if isinstance(spec,dict) else None
         if not isinstance(unit,str) or unit.replace(' ','').casefold()!=expected[key].replace(' ','').casefold() or not _basis(spec):
             continue
+        if spec.get('method')=='quantity_rate' and key in PRODUCTS:
+            unit_name=expected[key].removeprefix('OMR/')
+            quantity_unit,rate_unit,_=PRODUCTS[key]
+            if (spec.get('quantity_unit')!=quantity_unit.format(unit=unit_name) or
+                    spec.get('rate_unit')!=rate_unit.format(unit=unit_name)):
+                continue
         # Preserve the existing guard against tonne/kg confusion in direct assumptions.
         if expected[key].endswith('/tonne') and re.search(r'(?i)(?:/|\bper\s+)(?:kg|kilograms?)\b', _basis(spec)):
             continue
@@ -155,6 +161,24 @@ def calculate_draft(draft, approved, capacity, validate):
         if value==0:
             row['status']='Hypothetical screening assumption — explicitly not applicable'
         out[key]=row
+    # Avoid publishing accidental plant-wide amounts as per-output charges.
+    # Explicit user overrides continue through their usual review and approval.
+    selling_price=({**out,**approved}.get('price') or {}).get('value')
+    if _positive(selling_price):
+        for key in ('raw','logistics','other','waste'):
+            row=out.get(key)
+            if row and row['value']>100*selling_price:
+                out.pop(key)
+    from assessment_tools import DEPENDENT_TERMS
+    scoped={**out,**approved}
+    for key,driver in DEPENDENT_TERMS.items():
+        row=scoped.get(driver,{})
+        if key not in scoped and row.get('value')==0 and 'not applicable' in row.get('status',''):
+            out[key]={'value':0.0,'status':'Hypothetical screening assumption — explicitly not applicable',
+                      'basis':f'{key} is inactive because {driver} was explicitly set to zero in this scenario.',
+                      'links':[],'method':'inactive','depends_on':[driver]}
+            if key in STRESS_INPUTS:
+                out[key].update(screening_range(key,0.0))
     if 'other' not in approved and 'other' not in out:
         scoped={**out,**approved}
         if all(name in scoped for name in ('raw','logistics')):

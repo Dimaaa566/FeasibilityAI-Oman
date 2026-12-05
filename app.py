@@ -192,7 +192,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.3 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.4 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -486,6 +486,10 @@ elif S.step==3:
    seed['byproduct']={'value':0.0,'status':'Hypothetical screening assumption — unconfirmed revenue excluded',
                      'basis':'No revenue credited until a saleable by-product, quantity and offtake terms are supported. Disposal or handling costs still require a separate estimate.',
                      'links':[]}
+  if 'tax_holiday' in missing:
+   seed['tax_holiday']={'value':0.0,'status':'Hypothetical screening assumption — no unconfirmed exemption applied',
+                       'basis':'No tax holiday credited unless eligibility and duration are established for the approved site.',
+                       'links':[]}
   remaining=[key for key in missing if key not in seed]
   expected={key:units[key].replace('unit',S.unit) for key in remaining}
   additions=dict(previous.get('recipes',{}))
@@ -503,7 +507,7 @@ elif S.step==3:
   for keys in groups:
    if not keys:continue
    try:
-    payload=ask_screening(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Example: {{"labor": {{"unit":"OMR/year","value":120000,"method":"direct","basis":"Illustrative only."}}}}. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For raw, logistics, labor or waste prefer quantity_rate: quantity and rate with explicit units in basis. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts.',excerpts)
+    payload=ask_screening(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Example: {{"labor": {{"unit":"OMR/year","value":120000,"method":"direct","basis":"Illustrative only."}}}}. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For quantity_rate include quantity, rate, quantity_unit and rate_unit. Raw and waste quantity MUST be tonne/{S.unit} of product, rate OMR/tonne of material. Logistics: km × OMR/{S.unit}/km. Labor: FTE × OMR/FTE/year. Never use plant annual throughput as a per-unit material use or as route distance. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts.',excerpts)
     additions.update(draft_inputs(payload,keys,expected))
     if 'price' in keys and 'price' not in seed:
      from research import trade_report_excerpts
@@ -517,7 +521,7 @@ elif S.step==3:
    for offset in range(0,len(gaps),7):
     subset=gaps[offset:offset+7]
     try:
-     payload=ask_screening(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in subset} }. Use direct numeric value, exact unit, and a short project-specific basis for each key. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }.')
+     payload=ask_screening(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in subset} }. Use direct numeric value, exact unit, and a short project-specific basis for each key. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Convert any annual cost to OMR/{S.unit} before returning per-output amounts. Do not use annual project costs as unit prices. For a variable cost above 100× the modeled selling price, leave it unresolved for review. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }.')
      additions.update(draft_inputs(payload,subset,expected))
     except RuntimeError as exc:
      st.warning(str(exc))
