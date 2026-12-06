@@ -140,3 +140,11 @@ def test_ranked_extraction_coverage_and_source_text():
         'water': {'quote': 'Water supply was announced.', 'source_ids': ['E3']},
         'unknown': {},
     }
+
+
+def test_search_provider_filters_unrelated_results_before_accepting_batch():
+    from research import search_relevance
+
+    query = 'corrugated cardboard production process equipment Oman site:gov.om'
+    assert not search_relevance(query, 'Microsoft 365', 'Microsoft account help center')
+    assert search_relevance(query, 'Corrugated packaging', 'Cardboard lines and machinery')

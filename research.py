@@ -31,6 +31,24 @@ def _get(url, **kwargs):
                 time.sleep(min(2 ** attempt, 4))
     raise RuntimeError(f"Public source request failed: {last or 'retry limit reached'}")
 
+SEARCH_GENERIC = set((
+    'oman new plant industrial manufacturing manufacture production process technology '
+    'technologies alternative alternatives comparison commercial project official site review '
+    'capacity annual annually year cost costs study benchmark feasibility assessment '
+    'the and for with oman gross statistics net production www'
+).split())
+
+
+def search_relevance(query, title, excerpt):
+    """Require a subject match before accepting a provider's result set."""
+    query = re.sub(r'\bsite:\S+', '', query, flags=re.I)
+    terms = set(re.findall(r'[a-z0-9]{3,}', query.casefold())) - SEARCH_GENERIC
+    words = set(re.findall(r'[a-z0-9]{3,}', (title + ' ' + excerpt).casefold()))
+    if not terms:
+        return bool(words & set(re.findall(r'[a-z0-9]{3,}', query.casefold())))
+    return bool(terms & words)
+
+
 def _web(q):
     """Use free DDGS providers; return first usable result set with bounded fallback."""
     from ddgs import DDGS
@@ -40,7 +58,8 @@ def _web(q):
             rows = list(DDGS(timeout=6).text(q, max_results=8, backend=backend))
             good = [{'title': x.get('title', ''), 'url': x.get('href', ''),
                      'text': x.get('body', ''), 'kind': 'Search excerpt'} for x in rows
-                    if x.get('href') and x.get('body')]
+                    if x.get('href') and x.get('body') and
+                    search_relevance(q, x.get('title') or '', x['body'])]
             if good:
                 return good
         except Exception as exc:
@@ -113,7 +132,7 @@ def web(q):
         rows=_web(q)
         records=next((official_excerpt(row,q) for row in rows if official_url(row['url'])),[])
         return rows+records
-    return cached('web_query_v551', ' '.join(q.casefold().split()), run)
+    return cached('web_query_v571', ' '.join(q.casefold().split()), run)
 
 
 def oman_news(project):
@@ -255,7 +274,7 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = ['research-v552', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v571', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))
 
 
