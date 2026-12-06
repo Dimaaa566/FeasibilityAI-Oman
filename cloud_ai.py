@@ -7,6 +7,7 @@ import re
 import time
 import math
 from threading import Lock
+from contextvars import ContextVar
 from urllib.parse import urlsplit
 import requests
 from cache_store import cached
@@ -14,6 +15,22 @@ from cache_store import cached
 _PROVIDER_LOCK = Lock()
 _FREE_GROQ_MODELS = ('openai/gpt-oss-20b', 'qwen/qwen3.8-27b')
 _MODEL_COOLDOWN = {}
+_observer = ContextVar('ai_request_observer', default=None)
+
+
+def observe_calls(callback):
+    _observer.set(callback)
+
+
+def _count(event):
+    callback=_observer.get()
+    if callback:
+        callback(event)
+
+
+class QuotaUnavailable(RuntimeError):
+    """All available free models are cooling down."""
+
 
 
 class ModelUnavailable(RuntimeError):
@@ -49,7 +66,9 @@ def _complete_uncached(prompt, json_mode=False):
             return _request_model(prompt,json_mode,key,candidate,base,is_groq)
         except ModelUnavailable as exc:
             last=exc
-    raise last or RuntimeError('Groq free-model quota is cooling down. Try again shortly.')
+    if is_groq and all(_MODEL_COOLDOWN.get(candidate,0)>time.monotonic() for candidate in candidates):
+        raise QuotaUnavailable('Groq free-model quota is cooling down. Resume after the quota resets.')
+    raise last or RuntimeError('No eligible AI model is available.')
 
 
 def _request_model(prompt,json_mode,key,model,base,is_groq):
@@ -62,12 +81,13 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
         payload['max_completion_tokens'] = 2300 if 'hypothetical screening assumptions' in str(prompt) else 3200
         if model in ('openai/gpt-oss-20b','openai/gpt-oss-120b'):
             payload['reasoning_effort'] = 'low'
-    for attempt in range(3):
+    for attempt in range(2):
         try:
+            _count('http_requests')
             response = requests.post(base.rstrip('/') + '/chat/completions',
                 headers={'Authorization': 'Bearer ' + key}, json=payload, timeout=(8, 60))
         except requests.RequestException as exc:
-            if attempt == 2:
+            if attempt == 1:
                 raise RuntimeError(f'Cloud AI network request failed: {exc}') from exc
             time.sleep(2 ** attempt)
             continue
@@ -78,13 +98,14 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
                 delay = 2 ** attempt
             if not math.isfinite(delay):
                 delay=60
-            if attempt == 2 or delay > 5:
-                if is_groq:
-                    _MODEL_COOLDOWN[model]=time.monotonic()+max(15,delay)
-                raise ModelUnavailable('Cloud AI quota is temporarily exhausted for this model.')
-            time.sleep(max(delay, 0) + random.uniform(0, .2))
-            continue
-        if response.status_code >= 500 and attempt < 2:
+            _count('rate_limits')
+            if not is_groq and attempt==0 and 0<=delay<=5:
+                time.sleep(delay)
+                continue
+            if is_groq:
+                _MODEL_COOLDOWN[model]=time.monotonic()+max(15,delay)
+            raise ModelUnavailable('Cloud AI quota is temporarily exhausted for this model.')
+        if response.status_code >= 500 and attempt < 1:
             time.sleep(2 ** attempt)
             continue
         if not response.ok:
@@ -97,7 +118,7 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
                 if is_groq and error_code in {'model_not_found','model_decommissioned','model_not_available','model_permission_denied'}:
                     _MODEL_COOLDOWN[model]=time.monotonic()+3600
                     raise ModelUnavailable('The configured Groq model is unavailable.')
-                if json_mode and error_code == 'json_validate_failed' and 'response_format' in payload and attempt < 2:
+                if json_mode and error_code == 'json_validate_failed' and 'response_format' in payload and attempt < 1:
                     # Keep the same model and require a valid object after the retry.
                     payload.pop('response_format')
                     continue
@@ -120,9 +141,16 @@ def _complete(prompt, json_mode=False):
     _, model, base = configuration()
     fingerprint = hashlib.sha256(json.dumps(
         [base, model, bool(json_mode), str(prompt)], ensure_ascii=False).encode()).hexdigest()
+    missed=False
+    def fetch():
+        nonlocal missed
+        missed=True
+        return _complete_uncached(prompt,json_mode)
     with _PROVIDER_LOCK:
-        return cached('ai_completion', fingerprint,
-                      lambda: _complete_uncached(prompt, json_mode))
+        result=cached('ai_completion',fingerprint,fetch)
+    if not missed:
+        _count('cache_hits')
+    return result
 
 
 def complete(prompt, json_mode=False):

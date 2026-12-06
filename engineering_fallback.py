@@ -82,6 +82,33 @@ def recipe_map(payload, keys):
     return {key:payload[key] for key in keys if key in payload}
 
 
+def fixed_recipes(operands_by_key, factor_drivers):
+    """Turn reported quantities into existing validated equations without asking AI for math."""
+    recipes={}
+    if not isinstance(operands_by_key,dict):
+        return recipes
+    for key,item in operands_by_key.items():
+        if not isinstance(item,dict):
+            continue
+        base={'basis':item.get('basis','')}
+        if key in factor_drivers and isinstance(item.get('factor'),dict):
+            recipes[key]={**base,'method':'product','operands':[{'ref':factor_drivers[key]},item['factor']]}
+        elif key=='equipment' and all(isinstance(item.get(k),dict) for k in ('cost','capacity','exponent')):
+            recipes[key]={**base,'method':'capacity_scaling','comparable_scope':item.get('comparable_scope'),
+                          'operands':[item['cost'],item['capacity'],item['exponent']]}
+        elif key in {'raw','other','logistics','waste','labor','land','land_capital','working_capital','equipment'} and all(
+              isinstance(item.get(k),dict) for k in ('quantity','rate')):
+            recipes[key]={**base,'method':'product','operands':[item['quantity'],item['rate']]}
+        elif key in {'energy','water','gas','tariff','water_price','gas_price','price','utilization','hours'} and all(
+              isinstance(item.get(k),dict) for k in ('numerator','denominator')):
+            recipes[key]={**base,'method':'quotient','operands':[item['numerator'],item['denominator']]}
+        elif key=='water' and isinstance(item.get('reaction'),str) and all(isinstance(item.get(k),dict) for k in ('density','yield')):
+            # First divide by density and yield, then apply the balanced mass ratio.
+            recipes[key]={**base,'method':'stoichiometry','reaction':item['reaction'],'feed':item.get('feed'),
+                          'product':item.get('product'),'inverse':True,'operands':[item['density'],item['yield']]}
+    return recipes
+
+
 def calculate_recipes(payload, targets, approved, capacity, product_unit, sources, validate, rejected=None):
     """Validate evidence at each leaf and dimensional consistency at each result."""
     if not isinstance(payload, dict):
@@ -158,7 +185,7 @@ def calculate_recipes(payload, targets, approved, capacity, product_unit, source
             values=[]
             for i,(value,unit,*_) in enumerate(args):
                 dims, multiplier = unit_spec(unit,product_unit)
-                sign = -1 if method == 'quotient' and i else 1
+                sign = -1 if (method == 'quotient' and i) or (method=='stoichiometry' and spec.get('inverse') is True) else 1
                 if method=='sum':
                     if dims != target_dims:
                         raise ValueError('Incompatible sum')

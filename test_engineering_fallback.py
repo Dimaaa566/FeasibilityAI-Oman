@@ -75,3 +75,45 @@ def test_theoretical_stoichiometry_with_no_extra_operand_requires_approval():
     accepted=calculate_recipes(specs,{'raw':'kg/kg'}, {},300,'tonne',[],lambda item,key:item['value'])
     assert accepted['raw']['value'] > .11
     assert 'approval required' in accepted['raw']['status']
+
+
+def test_fixed_recipe_recalculates_with_equipment_cost():
+    from engineering_fallback import calculate_recipes, fixed_recipes
+    from screening import FACTORS
+    payload={'installation':{'factor':{'value':0.2,'unit':'fraction','assumption':True,
+                                      'basis':'Screening factor for installation scope.'}}}
+    recipes=fixed_recipes(payload,{k:v[0] for k,v in FACTORS.items()})
+    targets={'installation':'OMR','equipment':'OMR'}
+    for base in (1000,2000):
+        approved={'equipment':{'value':base,'status':'User scenario assumption'}}
+        result=calculate_recipes(recipes,targets,approved,10,'tonne',[],lambda row,key:row['value'])
+        assert result['installation']['value']==base*.2
+
+
+def test_investment_resume_skips_completed_batch(monkeypatch):
+    import cloud_ai
+    from streamlit.testing.v1 import AppTest
+    from pathlib import Path
+    calls=[]
+    def complete(prompt,json_mode=False):
+        calls.append(prompt)
+        if len(calls)==2:
+            raise cloud_ai.QuotaUnavailable('Paused for test.')
+        if len(calls)==1:
+            return '{"parameters":{"installation":{"value":0,"unit":"OMR","basis":"No installation required in this isolated test case.","not_applicable":true}}}'
+        return '{}'
+    monkeypatch.setattr(cloud_ai,'complete',complete)
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
+    state=app.session_state
+    for k,v in dict(step=3,project='Resume interaction test',capacity=1000,unit='tonne',
+                    site='Test location',route='Test route',done={'investment_v55':{'capacity':{'value':1000,'status':'User approved'}}}).items():
+        state[k]=v
+    app.run()
+    next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
+    assert state['investment_draft']['completed_batches']==['capital']
+    assert 'installation' in state['investment_draft']['recipes']
+    next(b for b in app.button if b.label=='Resume preliminary engineering estimate').click().run()
+    assert len(calls)==5
+    assert 'installation' not in calls[2].split('Requested')[1].split('Return compact')[0]
+    assert len(state['investment_draft']['completed_batches'])==4
+    assert 'installation' in state['investment_draft']['recipes']

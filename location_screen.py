@@ -234,13 +234,21 @@ def assess(project, capacity, unit, sources):
     relevant_by_site={name:relevant(sorted((r for r in allrows if matches(name,r)),key=priority),CRITERIA.values(),16)
                       for name in names}
     sites=[]
+    # Balance evidence across sites in one model call; scores are computed below.
+    selected={}
+    for index in range(max(map(len,relevant_by_site.values()),default=0)):
+        for rows in relevant_by_site.values():
+            if index<len(rows):
+                selected.setdefault(rows[index]['id'],rows[index])
+    excerpts_batch=list(selected.values())[:20]
+    try:
+        payload=ai(f'Assess {names} for {project} at {capacity} {unit}/year. Return sites array; each object has name and criteria keyed by {list(WEIGHTS)}. Each criterion has status, passage_id and basis. Supported requires relevant suitability, constraint includes precedent or uncertain capacity, unknown when absent. Cite only evidence naming the individual site. Another project is not proof of capacity.',excerpts_batch) if excerpts_batch else {}
+        payload=hydrate_passages(payload,excerpts_batch)
+    except Exception as exc:
+        errors.append('Batched site assessment: '+str(exc));payload={}
     for name in names:
         excerpts=relevant_by_site[name]
-        try:
-            payload=ai(f'Assess only {name} for {project} at {capacity} {unit}/year. Return name and criteria keyed by {list(WEIGHTS)}. Each criterion has status, passage_id selecting one numbered excerpt, and basis. Select supported only if the passage establishes relevant suitability, constraint for project precedent or uncertain capacity, and unknown if absent. A separate project never proves utility capacity for this proposal.',excerpts) if excerpts else {}
-            extracted=normalize_assessment(hydrate_passages(payload,excerpts),name)
-        except Exception as exc:
-            errors.append(f'{name} assessment: '+str(exc));extracted={}
+        extracted=normalize_assessment(payload,name)
         site=evaluate(name,extracted,excerpts,require_resource_scale=True)
         # A direct criterion mention provides provisional context if the model dropped it.
         for key, row in site['criteria'].items():

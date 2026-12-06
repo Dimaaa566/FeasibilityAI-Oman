@@ -1,7 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
-from engineering_fallback import calculate_recipes, recipe_map
+from engineering_fallback import calculate_recipes, recipe_map, fixed_recipes
 from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, export_price_comparisons, mass_capacity, normalize_observation, scoped_ratio
 from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +9,7 @@ from research import collect
 from printable import render_report
 from evidence_selection import COSTS, relevant, hydrate_passages
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
-from cloud_ai import complete, parse_object
+from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable
 from cache_store import cached
 st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
 S=st.session_state
@@ -23,6 +23,12 @@ sitekeys=['land','tariff','water_price','gas_price','infrastructure','tax','tax_
 references=json.loads((root/'oman_sources.json').read_text())
 for k,v in {'step':0,'sources':[],'a':{},'basis':{},'project':'','unit':'tonne','capacity':None,'site':None,'route':None,'done':{}}.items():
  if k not in S:S[k]=v
+
+def count_ai(event):
+ stats=S.setdefault('ai_usage',{})
+ stats[event]=stats.get(event,0)+1
+
+observe_calls(count_ai)
 
 def go(i): S.step=i;st.rerun()
 def register_evidence(records, errors):
@@ -126,7 +132,7 @@ def observation_sources(item,records):
  supplied={row['id'] for row in records}
  return [row for row in evidence(item) if row['id'] in supplied]
 
-def extract(keys,records=None,benchmark_sink=None,trace=None):
+def extract(keys,records=None,benchmark_sink=None,trace=None,payload=None):
  records=S.sources if records is None else records
  benchmark_prompt=''
  if benchmark_sink is not None:
@@ -139,7 +145,7 @@ def extract(keys,records=None,benchmark_sink=None,trace=None):
  recipe_prompt=''
  if recipe_keys:
   recipe_prompt=f' Optionally return cost_recipes for {sorted(recipe_keys)} with same_scope true, quantity, rate (each using the observation schema), and basis. Use bare equipment OMR times a published non-overlapping cost percentage for installation, civil, offsites, engineering or annual maintenance. For labor use FTE times OMR/FTE/year, feed or waste tonne per product {S.unit} times OMR/tonne, logistics km times OMR/{S.unit}/km. Require published quantities and rates within comparable scope. Omit ambiguous values.'
- result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Instead of typing a quote, use passage_id to select the supplied excerpt containing the value and unit. Allowed compatible conversions: OMR, USD or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt+recipe_prompt,records)
+ result=payload if payload is not None else ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Instead of typing a quote, use passage_id to select the supplied excerpt containing the value and unit. Allowed compatible conversions: OMR, USD or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt+recipe_prompt,records)
  result=hydrate_passages(result,records)
  if benchmark_sink is not None:
   for item in items(result,'published_benchmarks'):
@@ -201,6 +207,7 @@ def extract(keys,records=None,benchmark_sink=None,trace=None):
 def investment_comparisons():
  rows=register_benchmarks(S.project,references)
  rows.extend(S.done.get('investment_v55',{}).get('_benchmarks',[]))
+ rows.extend(S.get('investment_draft',{}).get('benchmarks',[]))
  return list({(row['Value'],row['Currency'],tuple(row['References'])):row for row in rows}.values())
 
 def run_once(key,fn):
@@ -211,7 +218,7 @@ def run_once(key,fn):
   return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
   try:
-   S.done[key]=cached('stage',[key,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
+   S.done[key]=cached('stage',['quota-batch-1',key,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
   except Exception as e:
    S[key+'_error']=str(e)
@@ -251,8 +258,8 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
- S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.9 evidence assessment')
+ S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.0 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -426,7 +433,6 @@ elif S.step==2:
    S['engineering_v55_error']=str(exc);result={}
   result=hydrate_passages(result,rr[:16])
   from technology import group_stages, normalize_comparisons, qualitative_route_evidence
-  cited=normalize_comparisons(result,[row['id'] for row in rr])
   choices=list(dict.fromkeys(str(value).strip() for route in items(result,'routes')
       for value in (route.get('technology_choices') or []) if isinstance(value,str) and value.strip()))[:4]
   if choices:
@@ -435,14 +441,6 @@ elif S.step==2:
    extra,errors=search([f'{S.project} {choice[:80]} {criterion}' for choice in choices for criterion in criteria],timeout=16)
    registered=register_evidence(extra,errors)
    rr=list({row['id']:row for row in registered+rr}.values())
-  if choices or not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in cited):
-   try:
-    selected_rows=relevant(rr,[r'commercial|pilot|demonstrat',r'efficien|energy|consumption',r'compar|alternativ|versus',r'equipment|capital|cost',r'capacity|scale'],14)
-    comparison=ask(f'For {S.project}, compare technologies within distinct production stages. Return JSON with a stages array. Each item has a technology-neutral stage name and alternatives; never put a technology in the stage name. each alternative has technology, maturity, scalability, efficiency, cost_basis, resource_needs, limitations and passage_id. Select one numbered excerpt that explicitly identifies that technology. Allow clearly labelled qualitative judgments supported by documented process characteristics. Use unknown where neither numeric nor qualitative evidence exists. Return up to six options.',selected_rows)
-    comparison=hydrate_passages(comparison,selected_rows)
-    if items(comparison,'stages'):result['stages']=items(result,'stages')+items(comparison,'stages')
-   except RuntimeError:
-    pass
   verified=normalize_comparisons(result,[row['id'] for row in rr])
   if not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in verified):
    result['stages']=qualitative_route_evidence(choices,rr)
@@ -541,16 +539,6 @@ elif S.step==3:
    rows=list({r['id']:r for results,errors in snapshots for r in register_evidence(results,errors)}.values())
    rows=list({r['id']:r for r in rows+list(S.sources)}.values())
    rows.sort(key=lambda r:r.get('kind')!='US DOE full-report extract')
-   capital=('equipment','installation','construction','infrastructure','engineering','land_capital','working_capital')
-   operating=('raw','other','water','water_price','energy','tariff','gas','gas_price','waste')
-   groups=(capital,operating,tuple(key for key in units if key not in capital+operating))
-   for index,group in enumerate(groups):
-    keys=[key for key in group if key not in out]
-    chosen=relevant(rows,[COSTS[key] for key in keys if key in COSTS],12)
-    if not keys or not chosen:continue
-    try:out.update(extract(keys,chosen,benchmarks if index==0 else None,extraction_trace))
-    except RuntimeError as exc:
-     for key in keys:extraction_trace[key]={'extraction':'AI request failed: '+str(exc),'extraction_sources':[row['id'] for row in chosen]}
   return {**out,'_benchmarks':benchmarks,'_extraction_trace':extraction_trace}
  proposed=dict(run_once('investment_v55',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
  proposed.pop('_benchmarks',None)
@@ -624,113 +612,90 @@ elif S.step==3:
                        'links':[]}
   remaining=[key for key in missing if key not in seed]
   expected={key:units[key].replace('unit',S.unit) for key in remaining}
-  additions=dict(previous.get('recipes',{}))
-  calculations=dict(previous.get('calculations',{}))
-  trace={key:dict(value) for key,value in extraction_trace.items()}
-  retained=resolve_draft({'recipes':additions,'calculations':calculations},{**proposed,**seed})
-  pending=[key for key in remaining if key not in retained]
+  state={'seed':seed,'recipes':dict(previous.get('recipes',{})),
+         'calculations':dict(previous.get('calculations',{})),
+         'trace':dict(previous.get('trace',extraction_trace)),
+         'completed_batches':list(previous.get('completed_batches',[])),
+         'approved_keys':list(previous.get('approved_keys',[])),
+         'benchmarks':list(previous.get('benchmarks',[])),
+         'adopted':False}
+  retained=resolve_draft(state,{**proposed,**seed})
+  groups=(
+      ('capital',('equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share')),
+      ('materials_utilities',('raw','energy','water','gas','tariff','water_price','gas_price','waste')),
+      ('operations_market',('price','labor','maintenance','logistics','other','land','overhead','utilization','hours')),
+      ('financing',('years','tax','vat','customs','vat_recovery','debt_share','interest','loan_years','discount')),
+  )
+  route=S.done.get('engineering',{}).get('selected_route') or {}
   known={key:round(item['value'],7) for key,item in {**proposed,**seed}.items()}
-  selected=S.done.get('engineering',{}).get('selected_route') or {}
-  route_context={k:selected[k] for k in ('equipment','process_blocks','resource_requirements') if k in selected}
-  excerpts=sorted(S.sources,key=lambda row: (not bool(re.search(r'\b(?:OMR|USD|kWh|tonnes?|utilization)\b',row['text'],re.I)),row['id']))[:5]
-  context=f'{S.project} in {S.site}. Route: {S.route}; capacity {S.capacity:g} {S.unit}/year. Engineering context: {str(route_context)[:1600]}. Existing values: {known}.'
-  priority=('equipment','installation','construction','infrastructure','raw','other','water')
-  requested=[k for k in priority if k in pending]+[k for k in pending if k not in priority]
-  groups=[requested[offset:offset+5] for offset in range(0,len(requested),5)]
-  for keys in groups:
+  context=f'{S.project}; {S.site}; {S.route}; {S.capacity:g} {S.unit}/year. Existing inputs {known}. Equipment: {route.get("equipment",[])!s}'[:1600]
+  # Fixed scheduling order and evidence already retrieved by the investment stage.
+  for batch,fields in groups:
+   if batch in state['completed_batches']:continue
+   keys=[key for key in fields if key in expected and key not in retained]
    if not keys:continue
+   patterns=[COSTS.get(key,key.replace('_',' ')) for key in keys]
+   excerpts=relevant(list(S.sources),patterns,8)
+   prompt=(context+f' Requested { {key:expected[key] for key in keys} }. Return compact JSON with observations, operands and parameters. '
+    'observations maps keys to {value,unit,passage_id,basis} for applicable cited figures. Preserve original units. '
+    'operands maps keys to {basis,quantity,rate} for product cost, {basis,numerator,denominator} for intensity or price, '
+    'or {basis,factor} for installation, construction, infrastructure, engineering, maintenance and overhead. '
+    'Equipment scaling uses {cost,capacity,exponent,comparable_scope:true}. For a water reaction provide reaction, feed, product, density and yield. '
+    'Each operand uses {value,unit,passage_id,basis} or {ref:key}. If an operand is a reasoned assumption use assumption:true, a rationale and no passage ID. '
+    'Do not return equations. Keep bare equipment separate from installed CAPEX, utilities separate from feed, and project-specific prices separate from production costs. '
+    'parameters maps keys to {value,unit,basis} for supported screening assumptions, with not_applicable:true only for a documented inactive zero. '
+    'Omit unsupported keys and minimize prose. Return up to two six-digit trade_hs codes if relevant.')
+   if batch=='capital':
+    prompt+=' Optional published_benchmarks: at most two items with label, value, unit, scope and passage_id for comparable whole-project costs.'
    try:
-    excerpts=relevant(S.sources,[COSTS[key] for key in keys if key in COSTS],5) or excerpts
-    payload=ask_screening(context+f' Requested inputs: { {k:expected[k] for k in keys} }. '
-      'Return parameters for direct finance or operating assumptions (unit, value and specific basis). '
-      'Keep equipment and resource equations in calculations. No unsupported costs or zero substitutions. '
-      'For an inactive item only, set not_applicable true and explain. '
-      'Avoid double counting utilities and inputs. A price assumption needs an identified product and market proxy. '
-      +EQUATION_INSTRUCTIONS,excerpts)
-    direct_rejections={}
-    direct=draft_inputs(payload,keys,expected,direct_rejections)
-    additions.update(direct)
-    equations=payload.get('calculations',{})
-    if isinstance(equations,dict):calculations.update({k:v for k,v in recipe_map(equations,keys).items() if isinstance(v,dict)})
-    for key in keys:
-     raw=recipe_map(payload,keys).get(key)
-     trace.setdefault(key,{}).update({'sources_considered':[row['id'] for row in excerpts],
-                 'interpretation':('Structured equation received' if key in calculations else
-                   'Screening input received' if key in direct else
-                   direct_rejections.get(key,'Returned input did not meet screening schema or scope') if raw is not None else
-                   'No usable input returned by AI')})
-    if 'price' in keys and 'price' not in seed:
-     from research import trade_report_excerpts
-     trade_rows=register_evidence(trade_report_excerpts(payload.get('trade_hs')),[])
-     offers=export_price_comparisons(S.project,S.unit,trade_rows)
-     if len(offers)==1:seed['price']=offers[0]
+    payload=ask_screening(prompt,excerpts)
+   except QuotaUnavailable as exc:
+    state['paused']=str(exc)
+    for key in keys:state['trace'].setdefault(key,{})['interpretation']='Paused before batch: '+str(exc)
+    break
    except RuntimeError as exc:
-    for key in keys:trace[key]={'interpretation':'Initial AI request failed: '+str(exc),'sources_considered':[row['id'] for row in excerpts]}
-  first=resolve_draft({'recipes':additions,'calculations':calculations},{**proposed,**seed})
-  physical={'equipment','installation','construction','infrastructure','raw','water','energy','gas','other','waste','labor','maintenance','logistics'}
-  gaps=[key for key in remaining if key not in seed and (key not in first or (key in physical and first[key].get('method')=='direct'))]
-  if gaps:
-   retry=gaps
-   from location_screen import search
-   operands={'equipment':'equipment rated capacity unit purchase cost bare package sizing',
-             'water':'water mass balance feed conversion yield water density specific consumption',
-             'raw':'material balance feed yield delivered feedstock unit price',
-             'energy':'installed electric duty operating power annual output specific consumption',
-             'gas':'fuel heat duty gas heating value thermal efficiency annual output',
-             'other':'consumable replacement rate unit cost and operating throughput',
-             'maintenance':'annual maintenance factor bare equipment cost',
-             'working_capital':'cash operating cost inventory duration working capital',
-             'utilization':'actual annual output published nameplate capacity',
-             'hours':'operating hours per year operating availability',
-             'tariff':'industrial electricity delivered per kWh tariff',
-             'price':'product sale price annual sales revenue and same product shipment quantity',
-             'discount':'industry WACC discount rate capital structure',
-             'interest':'industrial debt interest rate and loan tenor'}
-   project, site, route=S.project,S.site,S.route
-   queries=[f'{project} {site} {operands.get(key,key.replace("_"," ")+" benchmark unit and scope")}'
-            for key in retry]
-   records,errors=search(queries,timeout=20)
-   live=register_evidence(records,errors)
-   for offset in range(0,len(retry),4):
-    subset=retry[offset:offset+4]
-    try:
-     focused=relevant(live+list(S.sources),[COSTS[key] for key in subset if key in COSTS],8)
-     request=(context+f' Derive the missing inputs { {key:expected[key] for key in subset} } using engineering operands. '
-      'Return an object with exactly one top-level key named calculations; do not return flat numeric guesses. Prefer operands with a numbered passage. '
-      'For water or feed, calculate the mass balance with an element-balanced equation or documented yield, then apply separately identified conversion or loss assumptions. '
-      'Exclude water, gas and electricity from raw-material cost when those utilities have their own lines. '
-      'For a quantity lacking a defensible numerical basis, omit the recipe. '
-      'Use ref only for an existing named parameter. For a justified unknown operand, label it assumption:true and give the engineering rationale. '
-      'For a balanced theoretical mass ratio in kg/kg set operands to an empty array. '
-      'Return the equation specification even when some of its operands need informed preliminary assumptions. '+EQUATION_INSTRUCTIONS)
-     payload=ask(request,focused) if focused else ask_screening(request,focused)
-     equations=recipe_map(payload,subset)
-     for key in subset:
-      trace.setdefault(key,{})['retry_sources']=[row['id'] for row in focused]
-      if key in equations:
-       calculations[key]=equations[key]
-       trace[key]['retry']='Equation candidate received' if isinstance(equations[key],dict) else 'AI returned null or a non-object instead of an equation'
-      else:
-       trace[key]['retry']='AI returned no structured equation for this input'
-    except RuntimeError as exc:
-     for key in subset:
-      trace.setdefault(key,{})['retry']='Equation request failed: '+str(exc)
-  return {'seed':seed,'recipes':additions,'calculations':calculations,'trace':trace,'adopted':False}
+    state['paused']='Batch interrupted: '+str(exc)
+    for key in keys:state['trace'].setdefault(key,{})['interpretation']=state['paused']
+    break
+   observations=payload.get('observations',{})
+   state['recipes'].update(draft_inputs(payload,keys,expected))
+   if isinstance(observations,dict):
+    extracted={**observations,'published_benchmarks':payload.get('published_benchmarks',[])}
+    found=extract(keys,excerpts,state['benchmarks'] if batch=='capital' else None,trace=state['trace'],payload=extracted)
+    state['seed'].update({key:value for key,value in found.items() if key in keys})
+   equations=fixed_recipes(payload.get('operands'),{key:value[0] for key,value in FACTORS.items()})
+   state['calculations'].update({key:value for key,value in equations.items() if key in keys})
+   if 'price' in keys and 'price' not in state['seed'] and payload.get('trade_hs'):
+    from research import trade_report_excerpts
+    trade_rows=register_evidence(trade_report_excerpts(payload['trade_hs']),[])
+    offers=export_price_comparisons(S.project,S.unit,trade_rows)
+    if len(offers)==1:state['seed']['price']=offers[0]
+   for key in keys:
+    state['trace'].setdefault(key,{}).update({'batch':batch,'sources_considered':[row['id'] for row in excerpts],
+      'interpretation':'Operand recipe' if key in equations else 'Input supplied' if key in state['recipes'] or key in state['seed'] else 'Batch returned no applicable numerical input'})
+   state['completed_batches'].append(batch)
+   S['investment_draft']=state
+  return state
 
- if missing and not S.get('manual') and st.button('Build preliminary engineering estimate'):
+ if missing and not S.get('manual') and st.button('Resume preliminary engineering estimate' if S.get('investment_draft',{}).get('paused') else 'Build preliminary engineering estimate'):
   with st.spinner('Building a source-informed estimate and a range for each major driver…'):
    S['investment_draft']=build_screening()
   if not S['investment_draft']['recipes'] and not S['investment_draft']['seed'] and not S['investment_draft']['calculations']:
    st.warning('No additional inputs could be estimated. Review the missing evidence or retry.')
+  st.rerun()
  draft=S.get('investment_draft',{})
  if draft:
+  if draft.get('paused'):st.info(draft['paused']+' Completed batches and sourced inputs have been retained.')
   direct=dict(proposed)
   seeds={key:value for key,value in draft['seed'].items() if key not in direct}
   estimates=resolve_draft(draft,{**direct,**seeds})
   preview={**seeds,**estimates}
+  approved_keys=set(draft.get('approved_keys',preview if draft.get('adopted') else ()))
+  proposed.update({key:value for key,value in preview.items() if key in approved_keys})
+  pending_preview={key:value for key,value in preview.items() if key not in approved_keys}
   trace_rows=[]
   for key,details in draft.get('trace',{}).items():
-   status=('Already provided' if key in direct else 'Approved estimate' if key in preview and draft['adopted'] else
+   status=('Already provided' if key in direct else 'Approved estimate' if key in preview and key in approved_keys else
            'Calculated or proposed; approval required' if key in preview else
            draft.get('validation_rejections',{}).get(key,
              details.get('retry') or details.get('interpretation','No usable estimate')))
@@ -738,16 +703,14 @@ elif S.step==3:
   if trace_rows:
    with st.expander('Engineering estimate validation details'):
     st.dataframe(pd.DataFrame(trace_rows),hide_index=True)
-  if preview:
+  if pending_preview:
    st.warning('Confirm the preliminary assumptions. Published proxies and hypothetical inputs retain separate labels in the report.')
    st.dataframe(pd.DataFrame([{'Parameter':k,'Value':v['value'],'Unit':units[k].replace('/unit','/'+S.unit),
                                'Evidence':v['status'],'Basis':v['basis'],'Sources':' | '.join(v.get('links',[]))}
-                              for k,v in preview.items()]),hide_index=True)
-   if not draft['adopted']:
-    def approve_screening_draft():
-     S['investment_draft']={**S['investment_draft'],'adopted':True}
-    st.button('Adopt preliminary screening estimates',on_click=approve_screening_draft)
-   if draft['adopted']:proposed.update(preview)
+                              for k,v in pending_preview.items()]),hide_index=True)
+   def approve_screening_draft():
+    S['investment_draft']={**S['investment_draft'],'adopted':True,'approved_keys':sorted(approved_keys|set(pending_preview))}
+   st.button('Adopt preliminary screening estimates',on_click=approve_screening_draft)
  else:direct=dict(proposed)
 
  if S.get('case') not in cases:
@@ -778,9 +741,10 @@ elif S.step==3:
     if v is None:invalid.append(k)
     else:overrides[k]={'value':v,'status':'User scenario assumption','basis':'Explicit project input. Independently verify before use.','links':[]}
    st.form_submit_button('Apply manual inputs')
-   if draft and draft['adopted']:
-    manual={**direct,**seeds,**overrides}
-    proposed={**manual,**resolve_draft(draft,manual)}
+   if draft and approved_keys:
+    manual={**direct,**{key:value for key,value in seeds.items() if key in approved_keys},**overrides}
+    calculated=resolve_draft(draft,manual)
+    proposed={**manual,**{key:value for key,value in calculated.items() if key in approved_keys or key in overrides}}
    else:proposed.update(overrides)
    if invalid:st.error('Invalid numeric inputs: '+', '.join(invalid))
  else:invalid=[]
@@ -927,7 +891,7 @@ else:
   st.subheader(r['site'])
   if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
   else:st.caption('Missing: '+', '.join(r.get('missing',[])))
- report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)
