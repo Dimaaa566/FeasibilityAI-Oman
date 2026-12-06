@@ -148,3 +148,22 @@ def test_search_provider_filters_unrelated_results_before_accepting_batch():
     query = 'corrugated cardboard production process equipment Oman site:gov.om'
     assert not search_relevance(query, 'Microsoft 365', 'Microsoft account help center')
     assert search_relevance(query, 'Corrugated packaging', 'Cardboard lines and machinery')
+
+
+def test_dollar_prefixed_cost_distinguishes_total_from_specific_cost():
+    from evidence_costs import quote_number
+
+    assert quote_number('Bare equipment costs US$5.4 million.', 5_400_000, 'USD')
+    assert not quote_number('Bare equipment costs $45 per tonne.', 45, 'USD')
+
+
+def test_technology_rows_group_option_qualified_stage_names():
+    from technology import group_stages
+
+    rows = group_stages([
+        {'stage': 'Separation – membrane', 'alternatives': [{'technology': 'Membrane'}]},
+        {'stage': 'Separation – distillation', 'alternatives': [{'technology': 'Distillation'}]},
+    ])
+    assert rows == [{'stage':'Separation','alternatives':[
+        {'technology':'Membrane'}, {'technology':'Distillation'},
+    ]}]

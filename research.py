@@ -196,6 +196,44 @@ def crossref(q):
              'text': unescape(re.sub(r'<[^>]+>', ' ', item.get('abstract', ''))),
              'kind': 'Crossref abstract'} for item in response.json()['message']['items']]
 
+def technical_pages(identifier, title, subject):
+    """Extract bounded, numeric passages from a public report using its page link."""
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    url = f'https://www.osti.gov/servlets/purl/{identifier}'
+    limit = 5 * 1024 * 1024
+    with requests.get(url, stream=True, timeout=(6, 10), allow_redirects=False) as response:
+        if response.status_code != 200:
+            return []
+        data = bytearray()
+        deadline = time.monotonic() + 12
+        for block in response.iter_content(65536):
+            data.extend(block)
+            if len(data) > limit or time.monotonic() > deadline:
+                return []
+    if not data.startswith(b'%PDF'):
+        return []
+    amounts = re.compile(r'\$\s*\d|\b(?:USD|OMR|EUR)\s*\d|\d[\d,.]*\s*(?:kWh|MWh|GJ|tonnes?|kg|m[³3]|litres?)', re.I)
+    drivers = re.compile(r'capital cost|equipment cost|operating cost|installation|civil works|water (?:consumption|use|demand)|feedstock|electricity consumption', re.I)
+    excerpts = []
+    pdf = PdfReader(BytesIO(data))
+    for index, page in enumerate(pdf.pages[:60], 1):
+        if time.monotonic() > deadline + 5:
+            break
+        text = ' '.join((page.extract_text() or '').split())
+        for match in drivers.finditer(text):
+            block = text[max(0, match.start()-140):match.end()+560]
+            hits = len(amounts.findall(block))
+            if hits and search_relevance(subject, title, block):
+                excerpts.append((hits, index, block))
+    best = {}
+    for hits, index, block in sorted(excerpts, key=lambda row: (-row[0], row[1])):
+        best.setdefault(index, {'url':f'{url}#page={index}','title':f'{title} · page {index}',
+                                'text':block,'kind':'US DOE full-report extract'})
+    return list(best.values())[:5]
+
+
 def osti(query, subject):
     """Retrieve research abstracts independently of commercial search snippets."""
     def run():
@@ -203,6 +241,7 @@ def osti(query, subject):
                         params={'q':query,'rows':12,'language':'English'},
                         headers={'Accept':'application/json'})
         rows = []
+        reports = []
         for item in response.json():
             identifier = str(item.get('osti_id') or '')
             title = item.get('title') or ''
@@ -211,8 +250,22 @@ def osti(query, subject):
                 rows.append({'url':f'https://www.osti.gov/biblio/{identifier}',
                              'title':title,'text':unescape(description),
                              'kind':'US DOE technical research abstract'})
+                if (search_relevance(subject, '', title) and
+                    any(link.get('rel') == 'fulltext' for link in item.get('links', []))):
+                    reports.append((identifier, title))
+        if reports and re.search(r'capital cost|operating cost',query,re.I):
+            from pypdf.errors import PyPdfError
+            for report in sorted(reports, key=lambda entry: not bool(
+                    re.search(r'techno.economic|cost analysis|plant design', entry[1], re.I)))[:2]:
+                try:
+                    pages = technical_pages(*report, subject)
+                except (ValueError, OSError, PyPdfError, requests.RequestException):
+                    continue
+                if pages:
+                    rows.extend(pages)
+                    break
         return rows
-    return cached('osti-query', [query,subject], run)
+    return cached('osti-full-report-v1', [query,subject], run)
 
 
 def _queries(project, extra):
@@ -300,7 +353,7 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = ['research-v573', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v574', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))
 
 

@@ -1,5 +1,24 @@
 """Validate structured, evidence-backed technology comparison rows."""
+import re
+
 REQUIRED_FIELDS = ('technology', 'maturity', 'efficiency', 'cost_basis', 'operating_cost', 'resource_needs', 'scalability', 'environmental_performance', 'limitations', 'quote', 'source_ids')
+
+def group_stages(stages):
+    """Group alternatives by operation when the model appends an option qualifier."""
+    groups = {}
+    for stage in stages:
+        if not isinstance(stage, dict) or not isinstance(stage.get('alternatives'), list):
+            continue
+        name = str(stage.get('stage') or '').strip()
+        root = re.split(r'\s+[–—-]\s+|\s*:\s+', name, maxsplit=1)[0].strip()
+        if not root:
+            continue
+        group = groups.setdefault(root.casefold(), {**stage, 'stage': root, 'alternatives': []})
+        for option in stage['alternatives']:
+            if isinstance(option, dict) and str(option.get('technology') or '').strip() and option not in group['alternatives']:
+                group['alternatives'].append(option)
+    return list(groups.values())
+
 
 def normalize_comparisons(payload, source_ids):
     """Flatten stage alternatives, retaining only options citing known source IDs and quotes."""
@@ -8,7 +27,7 @@ def normalize_comparisons(payload, source_ids):
     if not isinstance(stages, list): return []
     allowed = {str(value) for value in source_ids}
     rows = []
-    for stage in stages:
+    for stage in group_stages(stages):
         if not isinstance(stage, dict): continue
         name = str(stage.get('stage', '')).strip()
         alternatives = stage.get('alternatives', [])

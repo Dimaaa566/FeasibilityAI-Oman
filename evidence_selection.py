@@ -12,10 +12,10 @@ CRITERIA={
     'Environment and safety':r'environmental permit|impact assessment|environmental standards|industrial safety',
 }
 COSTS={
-    'equipment':r'equipment cost|electrolyser cost|purchase cost|equipment package',
+    'equipment':r'equipment cost|electroly[sz]er cost|purchase cost|equipment package|bare equipment|stack cost|equipment purchase',
     'installation':r'installation|installed cost|erection', 'construction':r'civil works|construction|buildings',
     'infrastructure':r'offsites|infrastructure|utility connection', 'raw':r'feedstock|material consumption|raw material',
-    'other':r'consumables|catalyst|chemicals|variable cost', 'water':r'water (?:consumption|requirement|demand|use)|desalinat',
+    'other':r'consumables|catalyst|chemicals|variable cost', 'water':r'water (?:consumption|requirement|demand|use|intake)|process water|water per|desalinat',
     'price':r'price|unit value|sales revenue', 'tariff':r'tariff|energy price|electricity cost',
     'energy':r'energy intensity|electricity demand|kwh|mwh', 'labor':r'payroll|staff|labor|labour',
 }
@@ -28,7 +28,8 @@ def relevant(rows, patterns, limit=12):
     groups=[]
     for pattern in patterns:
         selected=sorted((r for r in rows if signals(r,pattern)),
-            key=lambda r:(not bool(re.search(r'\d',r.get('text',''))),r['id']))
+            key=lambda r:(not bool(re.search(r'\d',r.get('text',''))),
+                          r.get('kind')!='US DOE full-report extract',r['id']))
         groups.append(selected[:2])
     ranked={}
     for i in range(2):

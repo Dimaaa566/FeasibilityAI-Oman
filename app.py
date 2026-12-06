@@ -100,7 +100,7 @@ def extract(keys,records=None,benchmark_sink=None):
  targets={key:units[key].replace('/unit','/'+S.unit).replace('units/year',S.unit+'/year') for key in keys}
  paired_prompt=''
  if set(keys)&RATIO_FIELDS.keys():
-  paired_prompt=' When direct values are missing, include paired_observations for price (net product sales OMR/year and same product sales volume/year), utilization (actual production and nameplate annual capacity), or tariff (total annual electricity bill and annual kWh). Each entry needs same_scope true, period as the four-digit year, and numerator and denominator with the observation schema. Both quotes must show the reporting year, original figure and measurement from the same source. Do not pair unrelated products or years.'
+  paired_prompt=' When direct values are missing, include paired_observations for price (net product sales OMR/year and same product sales volume/year), utilization (actual production and nameplate annual capacity), tariff (total annual electricity bill and annual kWh), or water (annual intake and actual annual product volume for the same process). Each entry needs same_scope true, period as the four-digit year, and numerator and denominator with the observation schema. Both quotes must show the reporting year, original figure and measurement from the same source. Do not pair unrelated products or years.'
  recipe_keys=set(keys)&(FACTORS.keys()|PRODUCTS.keys())
  recipe_prompt=''
  if recipe_keys:
@@ -205,7 +205,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.3 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.4 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -305,12 +305,14 @@ elif S.step==1:
   S['location_attempted']=True;result=run_once('locations_v570',locations)
  result=result or {};sites=result.get('sites',[]);S.done.setdefault('locations',{})['sites']=sites
  if sites:
+  from location_screen import location_ranking
+  ranked_site,clear_winner=location_ranking(sites)
   st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
   if result.get('provisional'):
    st.dataframe(pd.DataFrame([{'Individual site':x['name'], 'Criterion':k, 'Evidence status':v['status'], 'Assessment':v['basis']}
                               for x in sites for k,v in x['criteria'].items()]),hide_index=True)
   else:
-   st.dataframe(pd.DataFrame([{'Individual site':x['name'],**{k:(x['criteria'][k]['score'] if x['criteria'][k]['score'] is not None else 'Unknown') for k in WEIGHTS},'Evidence coverage (%)':x['coverage'],'Score lower /10':x['lower'],'Score upper /10':x['upper']} for x in sites]),hide_index=True)
+   st.dataframe(pd.DataFrame([{'Screening rank':x.get('screening_rank'),'Individual site':x['name'],**{k:(x['criteria'][k]['score'] if x['criteria'][k]['score'] is not None else 'Unknown') for k in WEIGHTS},'Evidence coverage (%)':x['coverage'],'Score lower /10':x['lower'],'Score upper /10':x['upper']} for x in sites]),hide_index=True)
   st.caption('Weights: '+', '.join(f'{k} {v}%' for k,v in WEIGHTS.items())+'. Unknown criteria remain blank; score interval allows 0–10 for unknowns. Supported=10, constraint=5, unsuitable=0.')
   for x in sites:
    with st.expander(x['name']+' — evidence and limitations'):
@@ -338,18 +340,16 @@ elif S.step==1:
     for k,v in x['criteria'].items():
      st.write(k+': '+v['status']+' — '+v['basis']);st.caption(v['quote']);links(refs(v))
      for url in v.get('links',[]):st.markdown(f'[Published site evidence]({url})')
-  eligible=[x for x in sites if x['eligible']]
-  winner=eligible[0] if eligible else None
-  if winner and all(winner['lower']>x['upper'] for x in sites if x is not winner):st.success('Preliminary recommended location: '+winner['name'])
-  elif result.get('provisional'):
-   st.info('Provisional recommendation: '+result['provisional']+'. '+result['reason'])
-  elif provisional_site(sites[0]):
-   result['provisional']=sites[0]['name']
-   result['reason']='Strongest conservative evidence score among the current candidates. Overlapping intervals prevent a firm ranking; verify actual resource capacity and permits.'
-   st.info('Provisional recommendation: '+result['provisional']+'. '+result['reason'])
-  else:st.warning('No defensible unique winner yet. Evidence gaps or overlapping score ranges prevent a firm recommendation.')
+  winner=ranked_site if clear_winner else None
+  provisional=ranked_site['name'] if ranked_site else None
+  if winner:
+   st.success('Preliminary recommended location: '+winner['name'])
+  elif ranked_site:
+   st.info('First site to investigate: '+provisional+'. Screening rank uses the conservative evidence score. Confirm missing criteria and compare alternatives before site selection.')
+  else:
+   st.warning('No supported site evidence to establish a screening rank.')
   options=[x['name'] for x in sites if not any(v['status']=='unsuitable' for v in x['criteria'].values())]
-  site=st.radio('Select individual location for preliminary assessment',options,index=options.index(S.site) if S.site in options else (options.index(result['provisional']) if result.get('provisional') in options else None)) if options else None
+  site=st.radio('Select individual location for preliminary assessment',options,index=options.index(S.site) if S.site in options else (options.index(provisional) if provisional in options else None)) if options else None
   confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.')
   if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
    if S.site!=site:
@@ -377,19 +377,19 @@ elif S.step==2:
    result=ask(f'For {S.project} at {S.site} and {S.capacity} {S.unit}/year, give at most two routes and up to three stage comparisons. Prioritize commercial applicability, equipment, resource demand and trade-offs. Keep individual entries concise. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations, quote (an exact uninterrupted excerpt from the supplied source), and source_ids. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Use the same technology names in route technology_choices and in comparisons. Include a route only if useful process stages can be stated. Return routes array with name, technology_choices list, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, conceptual_controls list, resource_requirements list (key energy, water or gas; value as original intensity; unit such as kWh/{S.unit}, exact quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
   except RuntimeError as exc:
    S['engineering_v55_error']=str(exc);result={}
-  from technology import normalize_comparisons
+  from technology import group_stages, normalize_comparisons
   cited=normalize_comparisons(result,[row['id'] for row in rr])
   if not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in cited):
    try:
     selected_rows=relevant(rr,[r'commercial|pilot|demonstrat',r'efficien|energy|consumption',r'compar|alternativ|versus',r'equipment|capital|cost',r'capacity|scale'],14)
-    comparison=ask(f'For {S.project}, compare technologies within distinct production stages. Return JSON with a stages array. Each item has stage and alternatives; each alternative has technology, maturity, scalability, efficiency, cost_basis, resource_needs, limitations and passage_id. Select one numbered excerpt that explicitly identifies that technology. Use unknown for fields the passage does not support. Return up to six options.',selected_rows)
+    comparison=ask(f'For {S.project}, compare technologies within distinct production stages. Return JSON with a stages array. Each item has a technology-neutral stage name and alternatives; never put a technology in the stage name. each alternative has technology, maturity, scalability, efficiency, cost_basis, resource_needs, limitations and passage_id. Select one numbered excerpt that explicitly identifies that technology. Use unknown for fields the passage does not support. Return up to six options.',selected_rows)
     comparison=hydrate_passages(comparison,selected_rows)
     if items(comparison,'stages'):result['stages']=items(comparison,'stages')
    except RuntimeError:
     pass
   routes=[r for r in items(result,'routes') if isinstance(r.get('name'),str) and r['name'].strip()]
   if not routes:routes=fallback_process_options(S.project,rr)
-  return {'routes':routes,'stages':items(result,'stages'),'risks':items(result,'risks')}
+  return {'routes':routes,'stages':group_stages(items(result,'stages')),'risks':items(result,'risks')}
  if not S.get('engineering_attempted') and not S.get('manual'):
   S.engineering_attempted=True;S.pop('engineering_v55_error',None)
   run_once('engineering_v570',engineering)
@@ -480,6 +480,7 @@ elif S.step==3:
     snapshots=list(pool.map(lambda q:collect(project,extra=q),topics))
    rows=list({r['id']:r for results,errors in snapshots for r in register_evidence(results,errors)}.values())
    rows=list({r['id']:r for r in rows+list(S.sources)}.values())
+   rows.sort(key=lambda r:r.get('kind')!='US DOE full-report extract')
    capital=('equipment','installation','construction','infrastructure','engineering','land_capital','working_capital')
    operating=('raw','other','water','water_price','energy','tariff','gas','gas_price','waste')
    groups=(capital,operating,tuple(key for key in units if key not in capital+operating))

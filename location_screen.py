@@ -27,6 +27,24 @@ def matches(name, record):
     candidate = norm(name)
     return bool(candidate) and f' {candidate} ' in f' {text} '
 
+def site_priority(site):
+    """Rank comparable supported evidence while exposing incomplete coverage separately."""
+    return (-bool(site.get('eligible')), -site['lower'], -site['coverage'], norm(site['name']))
+
+
+def location_ranking(sites):
+    viable = sorted((s for s in sites if all(row['status'] != 'unsuitable'
+                      for row in s['criteria'].values())), key=site_priority)
+    for index, site in enumerate(viable, 1):
+        site['screening_rank'] = index
+    selected = viable[0] if viable else None
+    if not selected or not selected['coverage']:
+        return None, False
+    winner = (len(viable) > 1 and selected['eligible'] and
+              all(selected['lower'] > other['upper'] for other in viable[1:]))
+    return selected, winner
+
+
 def is_geographic_site(name, record):
     """A project/operator mention alone is not proof of a geographic site."""
     text = (record.get('title', '') + ' ' + record.get('text', '')).casefold()

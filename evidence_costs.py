@@ -53,6 +53,8 @@ def quote_number(quote, value, unit):
     # Reject a quoted denominator when extracting a whole-amount cost.
     end=r'(?!\s*(?:/|per\b))' if len(parts)==1 else ''
     patterns=[amount+head_pattern+r'\b'+suffix+end]
+    if head == 'usd':
+        patterns.append(r'(?<!\w)(?:US\$|\$)\s*'+amount+suffix+end)
     if head in {'omr','baisa','usd'}:
         patterns.append(r'(?<!\w)'+head_pattern+r'\s+'+amount+suffix+end)
     multipliers={'million':1e6,'billion':1e9,'thousand':1e3}
@@ -121,6 +123,7 @@ def engineering_equipment(cost, capacity, exponent, target_capacity, method_sour
 RATIO_FIELDS = {
     'price': ('OMR/year','product/year',r'\b(?:sales revenue|net sales|turnover)\b',r'\b(?:sales volume|volume sold|sold|shipments)\b'),
     'utilization': ('product/year','product/year',r'\b(?:actual production|actual output|produced|production volume)\b',r'\b(?:nameplate|installed capacity|annual capacity|production capacity)\b'),
+    'water': ('m3/year','product/year',r'water (?:consumption|use|intake|withdrawal)',r'(?:production|output|produced)'),
     'tariff': ('OMR/year','kWh/year',r'\b(?:electricity bill|electricity cost|power cost)\b',r'\b(?:consumption|consumed|electricity use)\b'),
 }
 
