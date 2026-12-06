@@ -148,6 +148,12 @@ def scoped_ratio(key, spec, product_unit, normalize_item):
 def mass_capacity(quote):
     """Accept a mass figure only when the same clause makes it annual output."""
     for clause in re.split(r'[;.]\s+|,\s+(?=(?:about|and|while)\b)', quote, flags=re.I):
+        abbreviated=re.search(
+            rf'\b(?:capacity|output|production)\b[^.;0-9]{{0,28}}({NUMBER})\s*([km])t\s*(?:pa|/y(?:r|ear)?|per\s+annum)\b',
+            clause,re.I)
+        if abbreviated and not re.search(r'\b(?:wastewater|effluent|inventory|storage)\b',clause,re.I):
+            scale=1_000 if abbreviated[2].casefold()=='k' else 1_000_000
+            return float(abbreviated[1].replace(',',''))*scale
         match=re.search(
             rf'\b((?:(?:annual|yearly)\s+)?(?:(?:nameplate|production|output)\s+)?capacity)\b'
             rf'[^.;0-9]{{0,25}}({NUMBER})\s*(?:metric\s+)?(?:tonnes?|MT|t)\b'

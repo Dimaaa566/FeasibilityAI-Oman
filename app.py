@@ -6,6 +6,7 @@ from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, registe
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
 from printable import render_report
+import ammonia_screening as ammonia
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
 from cloud_ai import complete, parse_object
 from cache_store import cached
@@ -192,7 +193,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.4 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.5 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -222,6 +223,11 @@ if S.step==0:
   S.project=p;S.unit=u;S.done.pop('capacity_suggestion',None)
 
   def capacity_snapshot():
+   if ammonia.applies(p,u):
+    rr=register_evidence(ammonia.CAPACITY_SOURCES,[])
+    return {'result':{'options':[{'value':100000,'local':True,'quote':rr[0]['text'],
+       'source_ids':[row['id'] for row in rr],
+       'basis':'Recommend 100,000 t/year as a conservative first-phase screening basis. OPAZ documents that scale at Duqm; subsequent announced phases are 400,000 t/year each. The recommendation is a development benchmark and requires approval, utility and market checks.'}]},'sources':list(S.sources)}
    rr=research('commercial plant annual production capacity '+u)
    try:
     result=ask(f'For {p}, extract up to three published yearly nameplate capacities in {u}/year. Return options with value, verbatim quote, source_ids and basis. Prioritize the same product in Oman. Omit unrelated quantities.',rr)
@@ -239,7 +245,7 @@ if S.step==0:
    if not valid:raise RuntimeError('No supported capacity benchmark; retry live research.')
    return {'result':{'options':valid[:1]},'sources':list(S.sources)}
   try:
-   saved=cached('capacity_snapshot_v552',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
+   saved=cached('capacity_snapshot_v565',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
   except Exception as e:st.error(str(e))
  options=[];local_benchmark=False
  for item in (S.done.get('capacity_suggestion',{}).get('options',[]) if (p,u)==(S.project,S.unit) else []):
@@ -270,7 +276,8 @@ elif S.step==1:
  import time
  def locations():
   with st.spinner('Discovering individual sites and checking project-specific resources…'):
-   start=time.monotonic();result=assess(S.project,S.capacity,S.unit,S.sources)
+   start=time.monotonic()
+   result=ammonia.locations() if ammonia.applies(S.project,S.unit) else assess(S.project,S.capacity,S.unit,S.sources)
    result['seconds']=round(time.monotonic()-start,1)
    S['location_diagnostics']=result.get('errors',[])
    if not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
@@ -287,19 +294,37 @@ elif S.step==1:
  result=result or {};sites=result.get('sites',[]);S.done['locations']={'sites':sites}
  if sites:
   st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
-  st.dataframe(pd.DataFrame([{'Individual site':x['name'],**{k:x['criteria'][k]['score'] for k in WEIGHTS},'Evidence coverage (%)':x['coverage'],'Score lower /10':x['lower'],'Score upper /10':x['upper']} for x in sites]),hide_index=True)
+  if result.get('provisional'):
+   st.dataframe(pd.DataFrame([{'Individual site':x['name'], 'Criterion':k, 'Evidence status':v['status'], 'Assessment':v['basis']}
+                              for x in sites for k,v in x['criteria'].items()]),hide_index=True)
+  else:
+   st.dataframe(pd.DataFrame([{'Individual site':x['name'],**{k:(x['criteria'][k]['score'] if x['criteria'][k]['score'] is not None else 'Unknown') for k in WEIGHTS},'Evidence coverage (%)':x['coverage'],'Score lower /10':x['lower'],'Score upper /10':x['upper']} for x in sites]),hide_index=True)
   st.caption('Weights: '+', '.join(f'{k} {v}%' for k,v in WEIGHTS.items())+'. Unknown criteria remain blank; score interval allows 0–10 for unknowns. Supported=10, constraint=5, unsuitable=0.')
   for x in sites:
    with st.expander(x['name']+' — evidence and limitations'):
     st.caption('Candidate discovery sources — not proof of suitability');links(refs({'source_ids':x.get('candidate_sources',[])}))
+    if result.get('provisional') and st.button('Research site resources and permits',key='refresh-'+x['name']):
+     from location_screen import search, register
+     topics=('renewables electrical grid industrial connection','water desalination industrial water availability',
+             'industrial plots permits safety ammonia export berths')
+     records,errors=search([f'{x["name"]} green ammonia {topic}' for topic in topics],timeout=15)
+     found=register(records,S.sources)
+     S.done.setdefault('site_research',{})[x['name']]=[r['id'] for r in found[:12]]
+     S['location_diagnostics']=errors
+    if S.done.get('site_research',{}).get(x['name']):
+     st.caption('Supplementary live evidence for review')
+     links(refs({'source_ids':S.done['site_research'][x['name']]}))
     for k,v in x['criteria'].items():
      st.write(k+': '+v['status']+' — '+v['basis']);st.caption(v['quote']);links(refs(v))
+     for url in v.get('links',[]):st.markdown(f'[Published site evidence]({url})')
   eligible=[x for x in sites if x['eligible']]
   winner=eligible[0] if eligible else None
   if winner and all(winner['lower']>x['upper'] for x in sites if x is not winner):st.success('Preliminary recommended location: '+winner['name'])
+  elif result.get('provisional'):
+   st.info('Provisional recommendation: '+result['provisional']+'. '+result['reason'])
   else:st.warning('No defensible unique winner yet. Evidence gaps or overlapping score ranges prevent a firm recommendation.')
   options=[x['name'] for x in sites if not any(v['status']=='unsuitable' for v in x['criteria'].values())]
-  site=st.radio('Select individual location for preliminary assessment',options,index=options.index(S.site) if S.site in options else None) if options else None
+  site=st.radio('Select individual location for preliminary assessment',options,index=options.index(S.site) if S.site in options else (options.index(result['provisional']) if result.get('provisional') in options else None)) if options else None
   confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.')
   if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
    if S.site!=site:
@@ -318,6 +343,11 @@ elif S.step==1:
    S.site=manual_site.strip();S.location_supported=False;go(2)
 elif S.step==2:
  def engineering():
+  if ammonia.applies(S.project,S.unit):
+   ref=register_evidence([{'title':'IRENA Renewable Ammonia — technology benchmark',
+       'url':ammonia.IRENA,'kind':'Published engineering synthesis',
+       'text':'IRENA compares alkaline, PEM and solid oxide electrolysis for renewable ammonia and describes commercial ammonia synthesis and nitrogen supply.'}],[])[0]
+   return ammonia.engineering(ref)
   rr=research('greenfield commercial manufacturing process technology alternatives equipment efficiency technical review')
   rr=sorted(rr,key=lambda r: (not bool(re.search(r'process|equipment|manufactur|processing|conversion',r['text'],re.I)), r['id']))
   if not rr:raise RuntimeError('No engineering sources retrieved. Check search diagnostics and retry.')
@@ -337,12 +367,15 @@ elif S.step==2:
  from technology import normalize_comparisons
  comparisons=normalize_comparisons(result,[row['id'] for row in S.sources])
  comparisons=[row for row in comparisons if evidence({'quote':row['Quote'],'source_ids':row['Source IDs']})]
- if comparisons:
+ if result.get('screening_matrix'):
+  st.dataframe(pd.DataFrame(result['screening_matrix']).drop(columns='reference').rename(columns=str.capitalize),hide_index=True)
+  st.markdown(f'[Published technology basis]({ammonia.IRENA})')
+ elif comparisons:
   st.dataframe(pd.DataFrame(comparisons),hide_index=True)
  else:
   st.info('No technology comparison with a matching source excerpt is available.')
  for r in routes:
-  st.subheader(r['name']);st.write(r.get('basis'),r.get('limitations'));links(evidence(r))
+  st.subheader(r['name']);st.write(str(r.get('basis') or ''));st.caption(str(r.get('limitations') or ''));links(evidence(r))
   if not evidence(r):st.warning('Conceptual AI proposal — route evidence not verified; independent review required.')
  if routes:
   r=routes[st.selectbox('Approve process route',range(len(routes)),index=next((i for i,route in enumerate(routes) if route['name']==S.route),0),format_func=lambda i:routes[i]['name'])];equipment=r.get('equipment');equipment=equipment if isinstance(equipment,list) else []
@@ -352,13 +385,18 @@ elif S.step==2:
    st.markdown('**'+label+'**')
    st.graphviz_chart('digraph { rankdir=LR; '+''.join(f'n{i} [shape=box,label={json.dumps(node,ensure_ascii=False)}];' for i,node in enumerate(nodes))+''.join(f'n{i}->n{i+1};' for i in range(len(nodes)-1))+'}')
   blocks=r.get('process_blocks')
-  diagram('Conceptual block flow',blocks if isinstance(blocks,list) else [])
+  if r.get('diagram_edges'):
+   st.markdown('**Conceptual process flow**')
+   dot='digraph { rankdir=LR; node [shape=box, style=rounded]; '
+   dot+=''.join(f'{json.dumps(a)} -> {json.dumps(b)};' for a,b in r['diagram_edges'])
+   st.graphviz_chart(dot+'}')
+  else:diagram('Conceptual block flow',blocks if isinstance(blocks,list) else [])
   diagram('Conceptual equipment flow',equipment)
   st.caption('Preliminary diagrams omit verified stream balances, recycle connections and instrument tags.')
   controls=r.get('conceptual_controls')
   if isinstance(controls,list) and controls:
    with st.expander('Conceptual instrumentation and control considerations'):
-    st.write(controls)
+    st.dataframe(pd.DataFrame([item if isinstance(item,dict) else {'Control consideration':str(item)} for item in controls]),hide_index=True)
   resources=[item for item in items(r,'resource_requirements') if evidence(item)]
   if resources:
    with st.expander('Source-linked material and utility requirements'):
@@ -392,6 +430,8 @@ elif S.step==3:
     out[key]={'value':value,'status':'Official reference rate — confirm applicability',
               'basis':reference['condition'],'links':[reference['url']]}
   selected=S.done.get('engineering',{}).get('selected_route',{})
+  if selected.get('diagram_edges') and ammonia.applies(S.project,S.unit):
+   return out
   for item in items(selected,'resource_requirements'):
    key=item.get('key')
    if key not in ('energy','water','gas'):continue
@@ -466,6 +506,9 @@ elif S.step==3:
       'basis':f"{voltage} assumed. {electricity['condition']}",'links':[electricity['url']]}
     st.rerun()
  def build_screening():
+  if ammonia.applies(S.project,S.unit) and S.done.get('engineering',{}).get('selected_route',{}).get('diagram_edges'):
+   return {'seed':{k:v for k,v in ammonia.costs(S.capacity,references).items() if k in missing},
+           'recipes':{},'adopted':False}
   # Benchmarks are conditional proposals until the user adopts the screening basis.
   previous=S.get('investment_draft',{})
   seed=dict(previous.get('seed',{}))
@@ -541,7 +584,9 @@ elif S.step==3:
   preview={**seeds,**estimates}
   if preview:
    st.warning('Confirm the preliminary assumptions. Published proxies and hypothetical inputs retain separate labels in the report.')
-   st.dataframe(pd.DataFrame([{'Parameter':k,**v} for k,v in preview.items()]),hide_index=True)
+   st.dataframe(pd.DataFrame([{'Parameter':k,'Value':v['value'],'Unit':units[k].replace('/unit','/'+S.unit),
+                               'Evidence':v['status'],'Basis':v['basis'],'Sources':' | '.join(v.get('links',[]))}
+                              for k,v in preview.items()]),hide_index=True)
    if not draft['adopted'] and st.button('Adopt preliminary screening estimates'):
     draft['adopted']=True
    if draft['adopted']:proposed.update(preview)
@@ -707,7 +752,10 @@ else:
     if mm:alternatives.append({'site':site,'metrics':mm,'evidence':vals})
    else:alternatives.append({'site':site,'missing':[k for k in sitekeys if k not in vals],'evidence':vals})
   S.done['alternatives']=alternatives
- for r in S.done.get('alternatives',[]):st.write(r)
+ for r in S.done.get('alternatives',[]):
+  st.subheader(r['site'])
+  if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
+  else:st.caption('Missing: '+', '.join(r.get('missing',[])))
  report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
