@@ -801,7 +801,7 @@ with st.sidebar.expander('Ask FeasibilityAI',expanded=True):
   except Exception as exc:st.warning(str(exc))
  if S.a:
   st.markdown('**Calculate a what-if**')
-  field=st.selectbox('Approved economic input',list(S.a),format_func=lambda key:f'{key} ({units[key]})')
+  field=st.selectbox('Approved economic input',list(S.a),format_func=lambda key:f"{key} ({units.get(key,'years')})")
   with st.form('assistant_what_if'):
    updated=st.number_input('Scenario value',value=float(S.a[field]),min_value=0.,key=f'whatif_{field}_{S.a[field]}')
    if st.form_submit_button('Calculate change'):
