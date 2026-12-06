@@ -38,3 +38,45 @@ def test_blank_capacity_fetches_cited_comparator_without_overwriting_edits(monke
     next(w for w in app.button if w.label=='Use recommendations for blank fields').click().run()
     assert app.session_state['definition_capacity'] == 100000.
     assert app.session_state['definition_hours'] == 7500.
+
+
+def test_case_templates_edit_and_follow_regular_project_flow(monkeypatch):
+    import location_screen
+
+    calls=[]
+    def assess(project,capacity,unit,sources):
+        calls.append((project,capacity,unit))
+        return {'sites':[],'errors':['No evidence in test stub']}
+    monkeypatch.setattr(location_screen,'assess',assess)
+    for name,product in (
+        ('Green Ammonia Production','Green ammonia'),
+        ('Clay Brick Manufacturing','Clay bricks'),
+        ('Green Hydrogen Production','Green hydrogen')
+    ):
+        app=AppTest.from_file(str(Path(__file__).with_name('app.py'))).run()
+        app.radio(key='definition_start').set_value('Select a Case Study').run()
+        app.selectbox(key='definition_case').select(name).run()
+        assert app.text_input(key='definition_name').value==name
+        assert app.text_input(key='definition_product').value==product
+        assert app.number_input(key='definition_capacity').value is None
+        assert app.number_input(key='definition_budget').value is None
+        assert next(b for b in app.button if b.label=='Research design basis with AI').proto.disabled is False
+        app.text_input(key='definition_name').set_value(name+' study')
+        for key,value in {'capacity':12000.,'hours':7500.,'utilization':80.,'years':22}.items():
+            app.number_input(key='definition_'+key).set_value(value)
+        app.run()
+        next(b for b in app.button if b.label=='Approve project definition and continue').click().run()
+        assert not app.exception
+        assert app.session_state['step']==1
+        assert app.session_state['case']=='Automatic with manual overrides'
+        assert app.session_state['project_definition']['starting_template']==name
+        assert calls[-1]==(name+' study',12000.,'tonne')
+
+
+def test_switching_from_case_to_new_project_clears_case_defaults():
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py'))).run()
+    app.radio(key='definition_start').set_value('Select a Case Study').run()
+    app.selectbox(key='definition_case').select('Green Hydrogen Production').run()
+    app.radio(key='definition_start').set_value('Start a New Project').run()
+    assert app.text_input(key='definition_name').value==''
+    assert app.text_input(key='definition_product').value==''

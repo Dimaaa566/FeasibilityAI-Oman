@@ -259,7 +259,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.2 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.3 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -277,15 +277,56 @@ if S.step and S.get('case') not in cases:
   go(stage)
 
 if S.step==0:
- mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))))
  prior=S.get('project_definition',{})
- sector=st.text_input('Industrial sector',prior.get('sector',''),placeholder='For example, chemicals or packaging')
- project=st.text_input('Project name',S.project)
- product=st.text_input('Product type',prior.get('product',''),placeholder='For example, green ammonia')
- unit=st.text_input('Production unit',S.unit,help='Use one consistent unit, such as tonne, kg or piece.')
+ templates={
+  'Green Ammonia Production':('Chemical manufacturing','Green ammonia'),
+  'Clay Brick Manufacturing':('Ceramic products','Clay bricks'),
+  'Green Hydrogen Production':('Industrial gases','Green hydrogen'),
+ }
+
+ def use_template():
+  name=S.get('definition_case')
+  if name not in templates:return
+  sector,product=templates[name]
+  S.update(definition_sector=sector,definition_name=name,definition_product=product,
+           definition_unit='tonne',definition_preferred='',definition_budget=None,
+           definition_capacity=None,definition_hours=None,definition_utilization=None,definition_years=None)
+  S.pop('definition_recommendations',None)
+  S['active_definition_template']=name
+
+ def change_start():
+  if S.get('definition_start')=='Start a New Project' and S.get('active_definition_template'):
+   S.update(definition_sector='',definition_name='',definition_product='',definition_unit='tonne',
+            definition_preferred='',definition_budget=None,definition_capacity=None,
+            definition_hours=None,definition_utilization=None,definition_years=None)
+   S.pop('definition_case',None)
+   S.pop('active_definition_template',None)
+   S.pop('definition_recommendations',None)
+
+ template=prior.get('starting_template')
+ S.setdefault('definition_start','Select a Case Study' if template in templates else 'Start a New Project')
+ if template in templates:
+  S.setdefault('definition_case',template)
+  S.setdefault('active_definition_template',template)
+ st.radio('How would you like to start?',('Start a New Project','Select a Case Study'),
+          key='definition_start',on_change=change_start)
+ if S['definition_start']=='Select a Case Study':
+  selected_template=st.selectbox('Case study',tuple(templates),index=None,
+                                 placeholder='Choose an industrial case',key='definition_case',on_change=use_template)
+  st.caption('A case study fills in the project description. Set your own design basis or research benchmarks before approving.')
+  if selected_template is None:
+   st.stop()
+ mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))))
+ for key,value in {'sector':prior.get('sector',''),'name':S.project,'product':prior.get('product',''),
+                   'unit':S.unit,'preferred':prior.get('preferred_location',''),'budget':prior.get('budget')}.items():
+  S.setdefault('definition_'+key,value)
+ sector=st.text_input('Industrial sector',key='definition_sector',placeholder='For example, chemicals or packaging')
+ project=st.text_input('Project name',key='definition_name')
+ product=st.text_input('Product type',key='definition_product',placeholder='For example, green ammonia')
+ unit=st.text_input('Production unit',key='definition_unit',help='Use one consistent unit, such as tonne, kg or piece.')
  with st.expander('Optional preferences'):
-  preferred=st.text_input('Preferred location (optional)',prior.get('preferred_location',''))
-  budget=st.number_input('Available investment budget (OMR, optional)',min_value=0.,value=prior.get('budget'),placeholder='Leave blank if unknown')
+  preferred=st.text_input('Preferred location (optional)',key='definition_preferred')
+  budget=st.number_input('Available investment budget (OMR, optional)',min_value=0.,value=None,key='definition_budget',placeholder='Leave blank if unknown')
   st.caption('Budget is a planning constraint. Total capital investment is calculated from the approved cost inputs in Investment estimation.')
  signature=tuple(x.strip() for x in (sector,project,product,unit,preferred))
  fields={'capacity':('Annual production capacity (optional initially)',unit+'/year',None),
@@ -299,7 +340,8 @@ if S.step==0:
   if initial is not None and key=='utilization':initial*=100
   if key=='years' and initial is not None:initial=int(initial)
   bound=1 if key=='years' else 0.
-  inputs[key]=st.number_input(label,min_value=bound,max_value=maximum,value=initial,
+  S.setdefault('definition_'+key,initial)
+  inputs[key]=st.number_input(label,min_value=bound,max_value=maximum,value=None,
       placeholder='Use AI recommendations or enter a value',key='definition_'+key)
  ready=all(signature[:4])
  manual=mode=='Manual (research off)'
@@ -377,6 +419,7 @@ if S.step==0:
                   {'value':value,'status':'User approved','basis':'User-entered project design basis.','links':[]})
   identity=(*signature[:4],mode)
   definition={'sector':sector.strip(),'name':project.strip(),'product':product.strip(),'unit':unit.strip(),
+              'starting_template':S.get('active_definition_template'),
               'preferred_location':preferred.strip(),'budget':budget,'approved_inputs':approved}
   if definition!=prior or manual!=bool(S.get('manual')):
    saved=list(S.sources) if suggested or identity==S.get('identity') else []
