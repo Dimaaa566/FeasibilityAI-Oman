@@ -12,7 +12,7 @@ from cloud_ai import _complete, parse_object
 WEIGHTS = {'Feedstock': 20, 'Energy': 20, 'Water': 15, 'Infrastructure': 10,
            'Logistics': 15, 'Land': 10, 'Incentives': 5, 'Environment and safety': 5}
 SITE_TERMS = ('free zone', 'industrial city', 'industrial estate', 'industrial area',
-              'economic zone', 'port', 'industrial park')
+              'economic zone', 'economic city', 'port', 'industrial park')
 
 def norm(value):
     return ' '.join(re.findall(r'\w+', unicodedata.normalize('NFKC', str(value)).casefold()))
@@ -175,97 +175,236 @@ def evaluate(name, assessment, rows, require_resource_scale=False):
         'upper': round(total + (100 - coverage) / 10, 2), 'coverage': coverage,
         'eligible': eligible, 'basis': 'Preliminary evidence screen; verify utility capacity, permits and site conditions.'}
 
-def assess(project, capacity, unit, sources):
-    queries = [f'{project} Oman industrial plant project location capacity',
-               f'{project} Oman industrial port free zone feedstock electricity water',
-               'Oman official industrial estates special economic zones locations']
-    rows, errors = search(queries)
-    try:rows.extend(oman_news(project))
-    except Exception as exc:errors.append('Oman public news search: '+str(exc))
-    discovery = register(rows, sources)
-    discovery = list({r['id']: r for r in (list(sources) + discovery) if r.get('text')}.values())
-    generic={'plant','project','oman','industrial','manufacture','manufacturing','production','new','assessment'}
-    project_words=set(norm(project).split())-generic
-    def discovery_priority(row):
-        text=norm(row.get('title','')+' '+row.get('text',''))
-        overlap=len(project_words & set(text.split()))
-        geographic=any(term in text for term in SITE_TERMS)
-        return (-overlap,not geographic,row['id'])
-    discovery=sorted(discovery,key=discovery_priority)[:60]
-    if not discovery: return {'sites': [], 'errors': errors + ['No live location discovery evidence retrieved.']}
-    try:
-        found = ai(f'Identify up to five individual geographic industrial locations in Oman relevant to {project} at {capacity} {unit}/year. Return sites array with exact name and source_id. Exclude project names, operators, companies, and plant/facility names. A cited source must establish the candidate as a geographic zone, estate, port, or industrial city.', discovery)
-    except Exception as exc:
-        errors.append('Discovery AI: ' + str(exc)); found = {}
-    names = []
-    candidates = found.get('sites', []) if isinstance(found.get('sites', []), list) else []
-    for candidate in candidates:
-        if not isinstance(candidate, dict): continue
-        name = candidate.get('name')
-        source = next((r for r in discovery if str(r.get('id')) == str(candidate.get('source_id'))), None)
-        if source and is_geographic_site(name, source) and norm(name) not in [norm(x) for x in names]: names.append(name)
-    if not names:
-        pattern = r'\b(?:[A-Z][A-Za-z-]+(?: [A-Z][A-Za-z-]+){0,2} (?:Free Zone|Industrial City|Industrial Estate|Industrial Area|Industrial Park)|Special Economic Zone at [A-Z][A-Za-z-]+)\b'
-        for record in discovery:
-            for name in re.findall(pattern, record.get('title', '') + ' ' + record.get('text', '')):
-                if is_geographic_site(name, record) and norm(name) not in [norm(x) for x in names]: names.append(name)
-    # Keep geographic names recovered from product-relevant publications even after an AI nomination.
-    product_rows=[row for row in discovery if project_words & set(norm(row['text']+' '+row['title']).split())]
-    for row in product_rows:
-        pattern=r'\b(?:Special Economic Zone (?:at|in) [A-Z][A-Za-z-]+|[A-Z][A-Za-z-]+(?: [A-Z][A-Za-z-]+){0,2} (?:Free Zone|Industrial City|Industrial Estate))\b'
-        for name in re.findall(pattern,row['text']+' '+row['title']):
-            if is_geographic_site(name,row) and norm(name) not in [norm(x) for x in names]:
-                names.append(name)
-    names = names[:4]
-    if not names: return {'sites': [], 'errors': errors + ['No individually named geographic industrial site found; project names were excluded.']}
-    terms={'Feedstock':'industrial feedstock suppliers','Energy':'electricity grid connection capacity renewable power',
-           'Water':'industrial water network desalination capacity','Infrastructure':'industrial utility corridors infrastructure',
-           'Logistics':'port road freight connectivity','Land':'industrial plots land leases',
-           'Incentives':'industrial tax customs incentives','Environment and safety':'environmental industrial permits and safety'}
-    targeted_queries = [f'{name} Oman {term}' for term in terms.values() for name in names]
-    targeted, errs = search(targeted_queries); errors.extend(errs)
-    register(targeted, sources)
-    allrows = list({r['id']: r for r in sources if r.get('text')}.values())
-    def priority(row):
-        text=row.get('title','')+' '+row.get('text','')
-        domains=('madayn.om','opaz.gov.om','apsr.om','investoman.om')
-        words=re.findall(r'\b(feedstock|electricity|water|utility|land|port|capacity|incentive|permit)\b',text,re.I)
-        return (not any((urlsplit(row.get('url','')).hostname or '').removeprefix('www.')==domain for domain in domains),-len(set(words)),row['id'])
-    relevant_by_site={name:relevant(sorted((r for r in allrows if matches(name,r)),key=priority),CRITERIA.values(),16)
-                      for name in names}
-    sites=[]
-    # Balance evidence across sites in one model call; scores are computed below.
-    selected={}
-    for index in range(max(map(len,relevant_by_site.values()),default=0)):
-        for rows in relevant_by_site.values():
-            if index<len(rows):
-                selected.setdefault(rows[index]['id'],rows[index])
-    excerpts_batch=list(selected.values())[:20]
-    try:
-        payload=ai(f'Assess {names} for {project} at {capacity} {unit}/year. Return sites array; each object has name and criteria keyed by {list(WEIGHTS)}. Each criterion has status, passage_id and basis. Supported requires relevant suitability, constraint includes precedent or uncertain capacity, unknown when absent. Cite only evidence naming the individual site. Another project is not proof of capacity.',excerpts_batch) if excerpts_batch else {}
-        payload=hydrate_passages(payload,excerpts_batch)
-    except Exception as exc:
-        errors.append('Batched site assessment: '+str(exc));payload={}
-    for name in names:
-        excerpts=relevant_by_site[name]
-        extracted=normalize_assessment(payload,name)
-        site=evaluate(name,extracted,excerpts,require_resource_scale=True)
-        # A direct criterion mention provides provisional context if the model dropped it.
-        for key, row in site['criteria'].items():
-            if row['status']!='unknown':continue
-            passage=next((entry for entry in excerpts if signals({'text':entry['text']},CRITERIA[key])),None)
-            if not passage:continue
-            row.update(status='constraint',score=5,quote=passage['text'],source_ids=[passage['id']],
-                       basis='Site-linked publication mentions this criterion. Confirm applicability and allocation for this proposal.',
-                       diagnostic='')
-            site['coverage']+=WEIGHTS[key]
-            site['lower']=round(site['lower']+WEIGHTS[key]*.05,2)
-        site['upper']=round(site['lower']+(100-site['coverage'])/10,2)
-        site['candidate_sources']=[r['id'] for r in excerpts]
-        sites.append(site)
-    sites.sort(key=lambda x: (-x['eligible'], -x['lower'], -x['coverage'], norm(x['name'])))
-    return {'sites': sites, 'errors': errors}
+LOCATION_WEIGHTS = {'Feedstock':16,'Energy':18,'Water':14,'Gas':6,'Land':10,
+                    'Infrastructure':12,'Logistics':14,'Incentives':5,'Environment and safety':5}
+CHECKS = {
+    'Feedstock':'Confirm feed quality and delivered supply; additional hauling, pretreatment or storage could raise OPEX and CAPEX.',
+    'Energy':'Obtain a connection or power-purchase offer; network reinforcement, backup or a higher delivered tariff could raise CAPEX and OPEX.',
+    'Water':'Confirm water allocation and quality; dedicated treatment, desalination or a pipeline could add CAPEX and OPEX.',
+    'Gas':'Confirm fuel allocation and pressure; a spur, compression or a different fuel system could raise CAPEX and OPEX.',
+    'Land':'Obtain a plot and lease quote; ground improvement, larger plots or higher rent could raise CAPEX and OPEX.',
+    'Infrastructure':'Confirm interfaces and utility corridors; offsite works or tie-ins could raise CAPEX.',
+    'Logistics':'Price the actual inbound and outbound route; trucking, storage and terminal handling could raise OPEX.',
+    'Incentives':'Confirm eligibility before crediting relief; incentive differences could increase tax cash outflows or import costs.',
+    'Environment and safety':'Confirm permits and safety separation with the competent authorities; mitigation or redesign could increase cost and delay startup.',
+}
+LOCATION_PATTERNS = {
+    'Feedstock':r'\b(?:feedstock|raw materials?|clay quarry|clay deposit|hydrogen supply)\b',
+    'Energy':r'\b(?:power purchase|electricity|substation|electric grid|renewable power|power supply)\b',
+    'Water':r'\b(?:desalination|desalinated water|water supply|industrial water|water treatment)\b',
+    'Gas':r'\b(?:natural gas|gas pipeline|gas network)\b',
+    'Land':r'\b(?:usufruct|annual rent|industrial plots?|land lease|plot allocation)\b',
+    'Infrastructure':r'\b(?:utility corridors|serviced plots|offsite|industrial infrastructure|industries include|developed plots)\b',
+    'Logistics':r'\b(?:port access|shipping routes|harbour|logistics hub|freight|export port|port of)\b',
+    'Incentives':r'\b(?:tax exemption|customs exemption|tax holiday|tax concessions|customs benefits)\b',
+    'Environment and safety':r'\b(?:environmental permit|environmental impact assessment|hazardous materials|emergency response)\b',
+}
+RENT_PATTERN = re.compile(r'Industrial Annual Rent\s*/\s*m[²2]\s*:\s*OMR\s*(\d+(?:\.\d+)?)',re.I)
 
+
+def project_signals(project):
+    words=set(norm(project).split())-{'oman','production','new','manufacturing','manufacture','project','plant','industrial','feasibility'}
+    words={word[:-1] if len(word)>4 and word.endswith('s') else word for word in words}
+    return words
+
+
+def site_match(name, record, aliases=()):
+    text=' '+norm(record.get('title','')+' '+record.get('text',''))+' '
+    return any(f' {norm(label)} ' in text for label in (name,*aliases) if label)
+
+
+def official_source(url):
+    host=(urlsplit(url).hostname or '').removeprefix('www.')
+    return host in {'opaz.gov.om','madayn.om','hydrom.om','fm.gov.om','apsr.om','mem.gov.om'} or host.endswith('.gov.om')
+
+
+def profile_rows(name, profile):
+    from location_catalog import CHECKED
+    rows=[{'title':name,'url':profile['url'],'text':text,'kind':'Official evidence snapshot','criterion':key,
+           'checked':CHECKED} for key,text in profile.get('facts',{}).items()]
+    for kind in ('precedent','regional'):
+        if kind in profile:
+            text,url=profile[kind]
+            rows.append({'title':name,'url':url,'text':text,'kind':'Official project precedent',
+                         'precedent':kind,'checked':CHECKED})
+    return rows
+
+
+def fresh_profile(name, url):
+    from research import official_excerpt
+    from cache_store import cached
+    def load():
+        rows=official_excerpt({'title':name,'url':url},'annual rent industrial plots natural gas electricity desalination tax incentives port logistics')
+        if not rows:
+            raise RuntimeError('No official excerpt returned')
+        return rows
+    try:
+        return cached('location-official-profile-v1',url,load)
+    except RuntimeError:
+        return []
+
+
+def assess(project, capacity, unit, sources):
+    """Discover sites first, then score the information available for each site."""
+    from location_catalog import SITES, OPAZ, MADAYN, HYDROM, CHECKED
+    words=project_signals(project)
+    renewable=bool(words & {'green','hydrogen','electrolysis'})
+    gas_screen=bool(words & {'brick','ceramic','kiln','cement','gas'})
+    basis='Gas is screened as a potential kiln or fuel input; confirm the final route.' if gas_screen else 'Gas is outside the base screening score until a route specifies gas usage.'
+    weights=LOCATION_WEIGHTS if gas_screen else {key:value*100/94 for key,value in LOCATION_WEIGHTS.items() if key!='Gas'}
+    queries=[f'{project} Oman industrial city free zone project feedstock utilities',
+             f'{project} site:opaz.gov.om Oman industrial location',
+             f'{project} site:madayn.om industrial city construction materials',
+             'Oman industrial city free zone official sites site:opaz.gov.om',
+             f'{project} Oman hydrogen project Duqm Dhofar site:hydrom.om']
+    live,errors=search(queries,timeout=16)
+    registered=register(live,sources)
+    profile_by_name=dict(SITES)
+    # Add site names found by live official directories. Unproven sites remain leads.
+    pattern=r'\b(?:Special Economic Zone (?:at|in) [A-Z][\w-]+|[A-Z][A-Za-z-]+(?: [A-Z][A-Za-z-]+){0,2} (?:Free Zone|Industrial City|Industrial Estate|Economic City))\b'
+    for row in registered:
+        if not official_source(row['url']):continue
+        for name in re.findall(pattern,row['title']+' '+row['text']):
+            if not is_geographic_site(name,row) or any(norm(name) in {norm(key),*(norm(x) for x in info.get('aliases',()))} for key,info in profile_by_name.items()):
+                continue
+            profile_by_name[name]={'url':row['url'],'facts':{}}
+
+    ranked=[]
+    for name,profile in profile_by_name.items():
+        observations=profile_rows(name,profile)
+        linked=[row for row in registered if site_match(name,row,profile.get('aliases',()))]
+        local_exact=max((len(words & project_signals(row['text'])) for row in observations+linked),default=0)
+        if renewable:
+            precedent=any({'hydrogen','ammonia'} & project_signals(row['text']) and
+                          ('green' in project_signals(row['text']) or row.get('precedent')=='regional')
+                          for row in observations+linked)
+            priority=(int(precedent),int('Free Zone' in name or 'Economic Zone' in name),local_exact)
+        else:
+            sector_fit=any(re.search(r'building materials|cement products|brick|ceramic',row['text'],re.I) for row in observations+linked)
+            priority=(int(local_exact>=1),int(sector_fit),local_exact)
+        ranked.append((priority,name,profile,observations,linked))
+    ordered=sorted(ranked,key=lambda item:(tuple(-v for v in item[0]),-len(item[3]),norm(item[1])))[:4]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        fresh=list(pool.map(lambda item:fresh_profile(item[1],item[2]['url']),ordered))
+
+    target=[]
+    for _,name,_,_,_ in ordered:
+        target.extend([f'{name} Oman electricity water natural gas industrial connections tariff',
+                       f'{name} {project} Oman feedstock logistics environment permits industrial rent'])
+    extra,extra_errors=search(target,timeout=14)
+    errors.extend(extra_errors)
+    supplements=register(extra,sources)
+
+    sites=[]
+    for (_,name,profile,observations,linked),latest in zip(ordered,fresh):
+        aliases=profile.get('aliases',())
+        rows=register(latest+observations,sources)+linked+[row for row in supplements if site_match(name,row,aliases)]
+        rows=list({row['id']:row for row in rows}.values())
+        # Reuse other verified project excerpts, subject to a site-name check.
+        rows+= [row for row in sources if row['id'] not in {x['id'] for x in rows} and site_match(name,row,aliases)]
+        criteria={}
+        for key,pattern in LOCATION_PATTERNS.items():
+            if key not in weights:
+                criteria[key]={'status':'route-dependent','score':None,'basis':'Assess if the selected process requires gas.','source_ids':[]}
+                continue
+            exact=next((r for r in rows if r.get('criterion')==key),None)
+            precedent=next((r for r in rows if r.get('precedent')=='precedent' and (
+                key=='Infrastructure' or key=='Energy' and 'renewable electricity' in r['text'] or
+                key=='Water' and 'desalinated water' in r['text'] or key=='Logistics' and 'Port of' in r['text'])),None)
+            found=next((r for r in rows if not r.get('criterion') and r.get('precedent')!='regional'
+                        and official_source(r['url']) and re.search(pattern,r['text'],re.I)),None)
+            ref=exact or precedent or found
+            if ref:
+                status='published' if exact else 'precedent' if precedent else 'indicative'
+                score={'published':8,'precedent':6,'indicative':4}[status]
+                # Existing same-product manufacturing is a stronger infrastructure signal.
+                if key=='Infrastructure' and exact and words & project_signals(exact['text']):
+                    score=9
+                evidence_text=ref['text'][:430]
+                note=evidence_text if exact else ('Project precedent only. ' if precedent else 'Official source mentions this provision. ')+evidence_text
+                criteria[key]={'status':status,'score':score,'basis':note,'source_ids':[ref['id']]}
+            else:
+                criteria[key]={'status':'pending','score':None,'basis':CHECKS[key],'source_ids':[]}
+
+        # Give same-project-type evidence a transparent infrastructure advantage.
+        precedence=next((r for r in rows if r.get('precedent')=='precedent' and words & project_signals(r['text'])),None)
+        if precedence:
+            criteria['Infrastructure']={'status':'precedent','score':9,'basis':'Relevant route precedent. '+precedence['text'],
+                                        'source_ids':[precedence['id']]}
+        coverage=sum(w for k,w in weights.items() if criteria[k]['score'] is not None)
+        total=sum((criteria[k]['score'] or 0)*w/100 for k,w in weights.items())
+        economic=site_economics(profile,rows)
+        sites.append({'name':name,'criteria':criteria,'coverage':round(coverage,1),'lower':round(total,2),
+                      'upper':round(total+(100-coverage)/10,2),'eligible':False,'candidate_sources':[r['id'] for r in rows[:16]],
+                      'economic_parameters':economic,'screening_capacity':capacity,'screening_unit':unit})
+    sites.sort(key=lambda site:(-site['lower'],-site['coverage'],norm(site['name'])))
+    for i,site in enumerate(sites,1):
+        site['screening_rank']=i
+    return {'sites':sites,'errors':errors,'weights':weights,'gas_basis':basis,
+            'directories':[OPAZ,MADAYN,HYDROM],'preferred':sites[0]['name'] if sites else None,
+            'checked':CHECKED}
+
+
+def site_economics(profile, rows):
+    parameters={
+        key:{'value':None,'unit':unit,'status':'Quote required','basis':CHECKS[criterion],'source_ids':[]}
+        for key,unit,criterion in (
+            ('land_rate','OMR/m²/year','Land'),('land','OMR/year','Land'),
+            ('tariff','OMR/kWh','Energy'),('water_price','OMR/m³','Water'),('gas_price','OMR/m³','Gas'),
+            ('infrastructure','OMR','Infrastructure'),('logistics','OMR/tonne','Logistics'),
+            ('tax','fraction','Incentives'),('tax_holiday','years','Incentives'),('customs','fraction','Incentives'))
+    }
+    for row in rows:
+        match=RENT_PATTERN.search(row['text']) if official_source(row['url']) else None
+        rate=float(match[1]) if match else (profile.get('land_rate') if row.get('criterion')=='Land' else None)
+        if rate is not None and rate>0:
+            parameters['land_rate'].update(value=rate,status='Published industrial base rate',
+                basis='Annual rent per square metre. Confirm plot, eligibility, escalation and additional charges.',source_ids=[row['id']])
+            break
+    # Accept a site-linked price only when the excerpt identifies the service and exact unit.
+    # Demand charges, indicative incentives, and utility capacity are separate from unit prices.
+    expressions={
+        'tariff':r'\b(?:electricity|power)\s+(?:unit\s+)?(?:tariff|price)\s*(?:of|is|:)?\s*OMR\s*(\d+(?:\.\d+)?)\s*/\s*kWh\b',
+        'water_price':r'\b(?:industrial\s+)?water\s+(?:unit\s+)?(?:tariff|price)\s*(?:of|is|:)?\s*OMR\s*(\d+(?:\.\d+)?)\s*/\s*m[³3]\b',
+        'gas_price':r'\b(?:natural\s+)?gas\s+(?:unit\s+)?(?:tariff|price)\s*(?:of|is|:)?\s*OMR\s*(\d+(?:\.\d+)?)\s*/\s*m[³3]\b',
+    }
+    for key,pattern in expressions.items():
+        for row in rows:
+            if not official_source(row['url']):
+                continue
+            match=re.search(pattern,row['text'],re.I)
+            if match and float(match[1])>0:
+                parameters[key].update(value=float(match[1]),status='Published benchmark — confirm applicability',
+                    basis='Published unit charge. Confirm tariff class, supply contract and applicable additional charges.',
+                    source_ids=[row['id']])
+                break
+    return parameters
+
+
+def apply_plot_area(site, area):
+    rate=site['economic_parameters']['land_rate']
+    cost=site['economic_parameters']['land']
+    if area and rate['value'] is not None:
+        cost.update(value=area*rate['value'],status='Engineering estimate',
+                    basis=f'{area:,.0f} m² user scenario × {rate["value"]:g} OMR/m²/year base rent. Excludes unquoted charges.',
+                    source_ids=rate['source_ids'])
+    else:
+        cost.update(value=None,status='Plot or rate required',basis=CHECKS['Land'],source_ids=[])
+
+
+def alternative_risks(site, preferred, weights):
+    gaps=[]
+    for key in weights:
+        selected=site['criteria'][key]['score']
+        better=preferred['criteria'][key]['score']
+        if selected is None or better is not None and selected<better:
+            current=site['criteria'][key]['status']
+            edge=(f' The preferred site has {preferred["criteria"][key]["status"]} evidence.'
+                  if better is not None and (selected is None or selected<better) else '')
+            gaps.append(f'{key} ({current}).{edge} {CHECKS[key]}')
+    if not gaps:
+        gaps.append('Confirm delivered site economics and connection commitments. The score advantage is preliminary and cost quotes may reverse it.')
+    return gaps
 
 def provisional_site(site):
     """A high land/logistics score cannot replace basic process-utility evidence."""

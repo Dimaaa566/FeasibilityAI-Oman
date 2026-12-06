@@ -259,7 +259,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.3 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.4 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -434,85 +434,85 @@ if S.step==0:
   S.capacity_links=approved['capacity']['links']
   go(1)
 elif S.step==1:
- from location_screen import assess, WEIGHTS, provisional_site
- import time
- if preference:=S.get('project_definition',{}).get('preferred_location'):
-  st.caption('Preferred location: '+preference+'. Confirm it during location review.')
+ from location_screen import assess, LOCATION_WEIGHTS, apply_plot_area, alternative_risks
+ preference=S.get('project_definition',{}).get('preferred_location','')
+ if preference:st.caption('Preferred location entered by user: '+preference)
  def locations():
-  with st.spinner('Discovering individual sites and checking project-specific resources…'):
-   start=time.monotonic()
+  with st.spinner('Discovering Oman industrial sites and checking their evidence…'):
    result=assess(S.project,S.capacity,S.unit,S.sources)
-   result['seconds']=round(time.monotonic()-start,1)
    S['location_diagnostics']=result.get('errors',[])
-   if not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
+   if not result.get('sites'):raise RuntimeError('No industrial candidates were retrieved.')
    return result
  if not S.get('manual') and st.button('Retry location research'):
-  S.done.pop('locations_v570',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
- if S.get('location_retry'):
-  S.pop('location_retry',None)
-  try:S.done['locations_v570']=locations()
-  except Exception as e:st.error(str(e))
- result=S.done.get('locations_v570')
+  S.done.pop('locations_v584',None);S['location_attempted']=False;st.rerun()
+ result=S.done.get('locations_v584')
  if result is None and not S.get('location_attempted') and not S.get('manual'):
-  S['location_attempted']=True;result=run_once('locations_v570',locations)
- result=result or {};sites=result.get('sites',[]);S.done.setdefault('locations',{})['sites']=sites
+  S['location_attempted']=True;result=run_once('locations_v584',locations)
+ result=result or {};sites=result.get('sites',[])
+ locations_state=S.done.setdefault('locations',{})
+ locations_state['sites']=sites
  if sites:
-  from location_screen import location_ranking
-  ranked_site,clear_winner=location_ranking(sites)
-  st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
-  if result.get('provisional'):
-   st.dataframe(pd.DataFrame([{'Individual site':x['name'], 'Criterion':k, 'Evidence status':v['status'], 'Assessment':v['basis']}
-                              for x in sites for k,v in x['criteria'].items()]),hide_index=True)
-  else:
-   st.dataframe(pd.DataFrame([{'Screening rank':x.get('screening_rank'),'Individual site':x['name'],**{k:(x['criteria'][k]['score'] if x['criteria'][k]['score'] is not None else 'Unknown') for k in WEIGHTS},'Evidence coverage (%)':x['coverage'],'Score lower /10':x['lower'],'Score upper /10':x['upper']} for x in sites]),hide_index=True)
-  st.caption('Weights: '+', '.join(f'{k} {v}%' for k,v in WEIGHTS.items())+'. Unknown criteria remain blank; score interval allows 0–10 for unknowns. Supported=10, constraint=5, unsuitable=0.')
+  weights=result.get('weights',LOCATION_WEIGHTS)
+  preferred=next((x for x in sites if x['name']==result.get('preferred')),sites[0])
+  locations_state.update(preferred=preferred['name'],weights=weights,capacity=S.capacity,
+                         unit=S.unit,directories=result.get('directories',[]))
+  with st.expander('Optional land cost estimate'):
+   plot=st.number_input('Comparable plot area (m²)',min_value=0.,value=None,placeholder='Leave blank if unknown',
+                        help='The same input area is multiplied by each site’s published base rent. Confirm the plot and fees.')
+  for x in sites:apply_plot_area(x,plot)
+  def compact(criterion):
+   if criterion['score'] is None:return 'Pending' if criterion['status']=='pending' else 'Route dependent'
+   return f"{criterion['score']}/10 · {criterion['status']}"
+  st.dataframe(pd.DataFrame([{
+   'Location':x['name'],'Score /10':x['lower'],'Coverage':f"{x['coverage']:g}%",
+   'Uncertainty range':f"{x['lower']:.2f}–{x['upper']:.2f}",
+   **{key:compact(value) for key,value in x['criteria'].items()},
+   'Base land rate':f"{x['economic_parameters']['land_rate']['value']:g} OMR/m²/year" if x['economic_parameters']['land_rate']['value'] is not None else 'Quote required',
+   } for x in sites]),hide_index=True,width='stretch')
+  st.caption('Weighted scores favor documented provisions and relevant precedents. Pending criteria contribute no evidence points and may add up to their full weight once verified. Coverage is the weight with a usable evidence signal.')
+  st.caption('Weights: '+', '.join(f'{key} {weight:.1f}%' for key,weight in weights.items())+'. '+result.get('gas_basis',''))
+  high=sorted((k for k,v in preferred['criteria'].items() if v['score'] is not None),
+              key=lambda k:preferred['criteria'][k]['score']*weights.get(k,0),reverse=True)[:3]
+  st.success(f"Preferred location for preliminary assessment: {preferred['name']}")
+  st.write(f"{preferred['lower']:.2f}/10 with {preferred['coverage']:g}% evidence coverage. Strongest support: "+(', '.join(high) if high else 'directory listing only')+'.')
+  if len(sites)>1:
+   runner=next(x for x in sites if x is not preferred)
+   advantages=[key for key in weights if (preferred['criteria'][key]['score'] or 0)>(runner['criteria'][key]['score'] or 0)]
+   detail=' Stronger evidence for '+', '.join(advantages)+'.' if advantages else ' The provisional tie-break uses weighted evidence coverage, then site name.'
+   st.write(f"Next ranked: {runner['name']} ({runner['lower']:.2f}/10, {runner['coverage']:g}% coverage)."+detail)
+  st.caption(f"Evidence range {preferred['lower']:.2f}–{preferred['upper']:.2f}/10. Rankings may change when supply, land and permit terms are confirmed.")
+  with st.expander('Official directories and research coverage'):
+   for url in result.get('directories',[]):st.markdown(f'[Official discovery source]({url})')
+   for err in result.get('errors',[])[:10]:st.caption(err)
   for x in sites:
-   with st.expander(x['name']+' — evidence and limitations'):
-    st.caption('Candidate discovery sources — not proof of suitability');links(refs({'source_ids':x.get('candidate_sources',[])}))
-    with st.form('user-site-scores-'+x['name']):
-     scores={k:st.number_input(k+' score',min_value=0.,max_value=10.,value=None,key='score-'+x['name']+k) for k in WEIGHTS}
-     if st.form_submit_button('Save user scores'):
-      S.setdefault('user_site_scores',{})[x['name']]={k:v for k,v in scores.items() if v is not None}
-    edited=S.get('user_site_scores',{}).get(x['name'],{})
-    if edited:
-     weight=sum(WEIGHTS[key] for key in edited)
-     st.caption(f'User scores: weighted average {sum(edited[k]*WEIGHTS[k] for k in edited)/weight:.2f}/10 across {weight}% of criteria. Published evidence ratings remain separate.')
-    x['user_scores']=edited
-    if result.get('provisional') and st.button('Research site resources and permits',key='refresh-'+x['name']):
-     from location_screen import search, register
-     topics=('renewables electrical grid industrial connection','water desalination industrial water availability',
-             'industrial plots permits safety ammonia export berths')
-     records,errors=search([f'{x["name"]} {S.project} {topic}' for topic in topics],timeout=15)
-     found=register(records,S.sources)
-     S.done.setdefault('site_research',{})[x['name']]=[r['id'] for r in found[:12]]
-     S['location_diagnostics']=errors
-    if S.done.get('site_research',{}).get(x['name']):
-     st.caption('Supplementary live evidence for review')
-     links(refs({'source_ids':S.done['site_research'][x['name']]}))
-    for k,v in x['criteria'].items():
-     st.write(k+': '+v['status']+' — '+v['basis']);st.caption(v['quote']);links(refs(v))
-     for url in v.get('links',[]):st.markdown(f'[Published site evidence]({url})')
-  winner=ranked_site if clear_winner else None
-  provisional=ranked_site['name'] if ranked_site else None
-  if winner:
-   st.success('Preliminary recommended location: '+winner['name'])
-  elif ranked_site:
-   st.info('First site to investigate: '+provisional+'. Screening rank uses the conservative evidence score. Confirm missing criteria and compare alternatives before site selection.')
-  else:
-   st.warning('No supported site evidence to establish a screening rank.')
-  options=[x['name'] for x in sites if not any(v['status']=='unsuitable' for v in x['criteria'].values())]
-  site=st.radio('Select individual location for preliminary assessment',options,index=options.index(S.site) if S.site in options else (options.index(provisional) if provisional in options else None)) if options else None
-  confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.')
-  if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
+   with st.expander(x['name']+' — advantages, risks and references'):
+    for key,value in x['criteria'].items():
+     st.write(f"**{key}** · {compact(value)}. {value['basis']}")
+     links(refs(value))
+    st.markdown('**Location-specific economic basis**')
+    for key,row in x['economic_parameters'].items():
+     amount=f"{row['value']:,.4g} {row['unit']}" if row['value'] is not None else row['status']
+     st.caption(f"{key.replace('_',' ').capitalize()} · {amount}. {row['basis']}")
+   for parameter in x['economic_parameters'].values():
+    parameter['links']=[row['url'] for row in refs(parameter)]
+  names=[x['name'] for x in sites]
+  initial=next((name for name in (S.site,preference,preferred['name']) if name in names),preferred['name'])
+  site=st.selectbox('Location for preliminary assessment',names,index=names.index(initial))
+  choice=next(x for x in sites if x['name']==site)
+  alternative_ok=True
+  if site!=preferred['name']:
+   st.warning(f"Alternative location risks for {site} compared with {preferred['name']}")
+   for risk in alternative_risks(choice,preferred,weights):st.write('• '+risk)
+   alternative_ok=st.checkbox('I reviewed the alternative location risks',key=f'alternative-risk-{site}')
+  confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.',key=f'location-confirm-{site}')
+  if st.button('Approve location & continue',type='primary',disabled=not confirmed or not alternative_ok):
    if S.site!=site:
     for k in ['engineering','engineering_v55','engineering_v570','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
     S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
-   S.done['locations']['approved']={'name':site,'basis':'User approved researched candidate'}
-   S.site=site;S.location_supported=bool(winner and site==winner['name'] and all(winner['lower']>x['upper'] for x in sites if x is not winner));go(2)
-  if result.get('errors'):
-   with st.expander('Location research coverage'):
-    for err in result['errors']:st.caption(err)
- else:st.warning('No supported individual location assessment yet. Retry research.')
+   locations_state['approved']={'name':site,'basis':'User approved preliminary location',
+       'economic_parameters':choice['economic_parameters']}
+   S.site=site;S.location_supported=False;go(2)
+ else:st.warning('No industrial candidates have been assessed. Run location research or enter a provisional location.')
  with st.expander('Enter a provisional location',expanded=bool(S.get('manual'))), st.form('provisional_location'):
   manual_site=st.text_input('Provisional industrial location',value=S.get('project_definition',{}).get('preferred_location',''))
   if st.form_submit_button('Use provisional location') and manual_site.strip():

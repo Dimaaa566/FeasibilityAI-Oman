@@ -42,10 +42,20 @@ def test_location_mapping_response():
  from location_screen import normalize_assessment
  assert normalize_assessment({'sites':{'Example Free Zone':{'criteria':{}}}},'Example Free Zone')=={'criteria':{}}
 
-def test_location_mocked_research(monkeypatch):
+def test_location_research_retains_shortlist_without_complete_evidence(monkeypatch):
  import location_screen as ls
- r=source(); monkeypatch.setattr(ls,'search',lambda *a,**k:([r],[]))
- def ai(prompt,rows):
-  if 'Identify' in prompt:return {'sites':[{'name':'Example Free Zone','source_id':1}]}
-  return {'sites':[{'name':'Example Free Zone','criteria':{'Energy':{'status':'supported','source_id':1,'quote':r['text']}}}]}
- monkeypatch.setattr(ls,'oman_news',lambda project: []); monkeypatch.setattr(ls,'ai',ai); result=ls.assess('Example plant',100,'tonne',[]);assert result['sites'][0]['coverage']==20
+ monkeypatch.setattr(ls,'search',lambda *a,**k:([],[]))
+ monkeypatch.setattr(ls,'fresh_profile',lambda *a:[])
+ result=ls.assess('Green ammonia production Oman',300000,'tonne',[])
+ assert len(result['sites'])>=3
+ assert result['preferred']==result['sites'][0]['name']
+ assert result['sites'][0]['lower']>0
+ assert all(s['criteria']['Water']['status'] for s in result['sites'])
+ assert all(s['economic_parameters']['tariff']['value'] is None for s in result['sites'])
+ assert ls.alternative_risks(result['sites'][1],result['sites'][0],result['weights'])
+ clay=ls.assess('Clay brick manufacturing',24000,'tonne',[])
+ assert len(clay['sites'])>=3 and 'Gas' in clay['weights']
+ priced=next(x for x in clay['sites'] if x['economic_parameters']['land_rate']['value'])
+ ls.apply_plot_area(priced,20000)
+ assert priced['economic_parameters']['land']['value']==20000
+ assert priced['economic_parameters']['land']['status']=='Engineering estimate'
