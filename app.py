@@ -655,12 +655,13 @@ elif S.step==3:
     try:
      focused=relevant(live+list(S.sources),[COSTS[key] for key in subset if key in COSTS],8)
      payload=ask_screening(context+f' Derive the missing inputs { {key:expected[key] for key in subset} } using engineering operands. '
-      'Return only the calculations object; do not return flat numeric guesses. Prefer operands with a numbered passage. '
+      'Return an object with exactly one top-level key named calculations; do not return flat numeric guesses. Prefer operands with a numbered passage. '
       'For water or feed, calculate the mass balance with an element-balanced equation or documented yield, then apply separately identified conversion or loss assumptions. '
       'Exclude water, gas and electricity from raw-material cost when those utilities have their own lines. '
       'For a quantity lacking a defensible numerical basis, omit the recipe. '
       'Use refs only for previously approved compatible quantities. '+EQUATION_INSTRUCTIONS,focused)
-     if isinstance(payload.get('calculations'),dict):calculations.update({k:v for k,v in payload['calculations'].items() if k in subset})
+     equations=payload.get('calculations',payload)
+     if isinstance(equations,dict):calculations.update({k:v for k,v in equations.items() if k in subset})
     except RuntimeError as exc:
      st.warning(str(exc))
      break
