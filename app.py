@@ -259,7 +259,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.0 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.1 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -428,7 +428,7 @@ elif S.step==2:
   if not rr:raise RuntimeError('No engineering sources retrieved. Check search diagnostics and retry.')
   from technology import fallback_process_options
   try:
-   result=ask(f'For {S.project} at {S.site} and {S.capacity} {S.unit}/year, give at most two routes and up to three stage comparisons. Prioritize commercial applicability, equipment, resource demand and trade-offs. Keep individual entries concise. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations and passage_id for the exact supplied excerpt that supports the option. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Use the same technology names in route technology_choices and in comparisons. Include a route only if useful process stages can be stated. Return routes array with name, technology_choices list, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, conceptual_controls list, resource_requirements list (key energy, water or gas; value as original intensity; unit such as kWh/{S.unit}, exact quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
+   result=ask(f'For {S.project} at {S.site} and {S.capacity} {S.unit}/year, give at most two routes and up to three stage comparisons. Prioritize commercial applicability, equipment, resource demand and trade-offs. Keep individual entries concise. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations and passage_id for the exact supplied excerpt that supports the option. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Use the same technology names in route technology_choices and in comparisons. Include a route only if useful process stages can be stated. Return routes array with name, technology_choices list, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, resource_requirements list (key energy, water or gas; value as original intensity; unit such as kWh/{S.unit}, exact quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
   except RuntimeError as exc:
    S['engineering_v55_error']=str(exc);result={}
   result=hydrate_passages(result,rr[:16])
@@ -464,24 +464,13 @@ elif S.step==2:
   if not evidence(r):st.warning('Conceptual AI proposal — route evidence not verified; independent review required.')
  if routes:
   r=routes[st.selectbox('Approve process route',range(len(routes)),index=next((i for i,route in enumerate(routes) if route['name']==S.route),0),format_func=lambda i:routes[i]['name'])];equipment=r.get('equipment');equipment=equipment if isinstance(equipment,list) else []
-  def diagram(label, nodes):
-   nodes=[str(node)[:160] for node in nodes[:20]]
-   if not nodes:return
-   st.markdown('**'+label+'**')
-   st.graphviz_chart('digraph { rankdir=LR; '+''.join(f'n{i} [shape=box,label={json.dumps(node,ensure_ascii=False)}];' for i,node in enumerate(nodes))+''.join(f'n{i}->n{i+1};' for i in range(len(nodes)-1))+'}')
   blocks=r.get('process_blocks')
-  if r.get('diagram_edges'):
-   st.markdown('**Conceptual process flow**')
-   dot='digraph { rankdir=LR; node [shape=box, style=rounded]; '
-   dot+=''.join(f'{json.dumps(a)} -> {json.dumps(b)};' for a,b in r['diagram_edges'])
-   st.graphviz_chart(dot+'}')
-  else:diagram('Conceptual block flow',blocks if isinstance(blocks,list) else [])
-  diagram('Conceptual equipment flow',equipment)
-  st.caption('Preliminary diagrams omit verified stream balances, recycle connections and instrument tags.')
-  controls=r.get('conceptual_controls')
-  if isinstance(controls,list) and controls:
-   with st.expander('Conceptual instrumentation and control considerations'):
-    st.dataframe(pd.DataFrame([item if isinstance(item,dict) else {'Control consideration':str(item)} for item in controls]),hide_index=True)
+  if isinstance(blocks,list) and blocks:
+   st.markdown('**Process stages**')
+   st.table(pd.DataFrame({'Stage':[str(block) for block in blocks[:20]]}))
+  if equipment:
+   st.markdown('**Preliminary equipment requirements**')
+   st.table(pd.DataFrame({'Equipment':[str(item) for item in equipment[:25]]}))
   resources=[item for item in items(r,'resource_requirements') if evidence(item)]
   if resources:
    with st.expander('Source-linked material and utility requirements'):
