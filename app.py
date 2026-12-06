@@ -205,7 +205,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.1 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.2 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -569,13 +569,13 @@ elif S.step==3:
   route_context={k:selected[k] for k in ('equipment','process_blocks','resource_requirements') if k in selected}
   excerpts=sorted(S.sources,key=lambda row: (not bool(re.search(r'\b(?:OMR|USD|kWh|tonnes?|utilization)\b',row['text'],re.I)),row['id']))[:5]
   context=f'{S.project} in {S.site}. Route: {S.route}; capacity {S.capacity:g} {S.unit}/year. Engineering context: {str(route_context)[:1600]}. Existing values: {known}.'
-  groups=[
-   [k for k in pending if k in {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share','raw','energy','water','gas','labor','maintenance','land','overhead','logistics','waste','other'}],
-   [k for k in pending if k not in {'equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share','raw','energy','water','gas','labor','maintenance','land','overhead','logistics','waste','other'}],
-  ]
+  priority=('equipment','installation','construction','infrastructure','raw','other','water')
+  requested=[k for k in priority if k in pending]+[k for k in pending if k not in priority]
+  groups=[requested[offset:offset+5] for offset in range(0,len(requested),5)]
   for keys in groups:
    if not keys:continue
    try:
+    excerpts=relevant(S.sources,[COSTS[key] for key in keys if key in COSTS],5) or excerpts
     payload=ask_screening(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Use a value derived for this project and explain its basis. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For quantity_rate include quantity, rate, quantity_unit and rate_unit. Raw and waste quantity MUST be tonne/{S.unit} of product, rate OMR/tonne of material. Logistics: km × OMR/{S.unit}/km. Labor: FTE × OMR/FTE/year. Never use plant annual throughput as a per-unit material use or as route distance. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts.',excerpts)
     additions.update(draft_inputs(payload,keys,expected))
     if 'price' in keys and 'price' not in seed:
@@ -586,9 +586,11 @@ elif S.step==3:
    except RuntimeError as exc:st.warning(str(exc))
   first=calculate_draft(additions,{**proposed,**seed},S.capacity,number)
   gaps=[key for key in remaining if key not in first and key not in seed]
-  if gaps and len(gaps)<=20:
-   for offset in range(0,len(gaps),7):
-    subset=gaps[offset:offset+7]
+  if gaps:
+   retry=[key for key in priority if key in gaps]
+   if len(gaps)<=12:retry.extend(key for key in gaps if key not in retry)
+   for offset in range(0,len(retry),4):
+    subset=retry[offset:offset+4]
     try:
      focused=relevant(S.sources,[COSTS[key] for key in subset if key in COSTS],8)
      payload=ask_screening(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in subset} }. Use direct numeric value, exact unit, and a short project-specific basis for each key. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Convert any annual cost to OMR/{S.unit} before returning per-output amounts. Do not use annual project costs as unit prices. For a variable cost above 100× the modeled selling price, leave it unresolved for review. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }. Quantify the basis for each estimate and distinguish published inputs from assumptions.',focused)
