@@ -259,7 +259,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.1 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.2 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -277,69 +277,124 @@ if S.step and S.get('case') not in cases:
   go(stage)
 
 if S.step==0:
- mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=1 if S.get('manual') else 0)
- p=st.text_input('Project name',S.project or (mode if mode in cases else ''))
- u=st.text_input('Product unit',S.unit)
- if S.get('apply_capacity') is not None: S['capacity_input']=S.pop('apply_capacity')
- c=st.number_input('Target annual production capacity',min_value=0.,value=float(S.capacity or 0),key='capacity_input');st.caption('Annual nameplate output in '+u+'/year. Zero means not selected.')
- auto_capacity=st.button('Suggest suitable capacity using AI',disabled=not p.strip() or not u.strip() or mode=='Manual (research off)')
- start_assessment=st.button('Start assessment',type='primary',disabled=not p.strip() or not u.strip() or (mode=='Manual (research off)' and not c))
- if auto_capacity or (start_assessment and c==0 and mode!='Manual (research off)'):
-  if (p,u)!=(S.project,S.unit):reset_downstream()
-  S.project=p;S.unit=u;S.done.pop('capacity_suggestion',None)
-
-  def capacity_snapshot():
-   rr=research('commercial plant annual production capacity '+u)
+ mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))))
+ prior=S.get('project_definition',{})
+ sector=st.text_input('Industrial sector',prior.get('sector',''),placeholder='For example, chemicals or packaging')
+ project=st.text_input('Project name',S.project)
+ product=st.text_input('Product type',prior.get('product',''),placeholder='For example, green ammonia')
+ unit=st.text_input('Production unit',S.unit,help='Use one consistent unit, such as tonne, kg or piece.')
+ with st.expander('Optional preferences'):
+  preferred=st.text_input('Preferred location (optional)',prior.get('preferred_location',''))
+  budget=st.number_input('Available investment budget (OMR, optional)',min_value=0.,value=prior.get('budget'),placeholder='Leave blank if unknown')
+  st.caption('Budget is a planning constraint. Total capital investment is calculated from the approved cost inputs in Investment estimation.')
+ signature=tuple(x.strip() for x in (sector,project,product,unit,preferred))
+ fields={'capacity':('Annual production capacity (optional initially)',unit+'/year',None),
+         'hours':('Operating hours per year','hours/year',8760.),
+         'utilization':('Capacity utilization (%)','%',100.),
+         'years':('Project lifetime (years)','years',100)}
+ old_inputs=prior.get('approved_inputs',{})
+ inputs={}
+ for key,(label,target,maximum) in fields.items():
+  initial=old_inputs.get(key,{}).get('value')
+  if initial is not None and key=='utilization':initial*=100
+  if key=='years' and initial is not None:initial=int(initial)
+  bound=1 if key=='years' else 0.
+  inputs[key]=st.number_input(label,min_value=bound,max_value=maximum,value=initial,
+      placeholder='Use AI recommendations or enter a value',key='definition_'+key)
+ ready=all(signature[:4])
+ manual=mode=='Manual (research off)'
+ if st.button('Research design basis with AI',disabled=not ready or manual):
+  with st.spinner('Finding comparable capacities and operating assumptions…'):
+   subject=f'{product.strip()} production'
+   topics=['commercial plant annual production capacity '+unit.strip(),
+           'techno economic operating hours capacity utilization plant lifetime feasibility assumptions']
+   with ThreadPoolExecutor(max_workers=2) as pool:
+    results=list(pool.map(lambda topic:collect(subject,extra=topic),topics))
+   capacity_rows,operating_rows=[register_evidence(records,errors) for records,errors in results]
+   selected=list({row['id']:row for row in capacity_rows[:7]+operating_rows[:9]}.values())
+   baseline=capacity_from_excerpt(subject,unit,capacity_rows)
+   recommendations={}
+   if baseline and evidence(baseline):
+    recommendations['capacity']={**baseline,'status':'Published Oman comparator' if baseline['local'] else 'Published international comparator'}
    try:
-    result=ask(f'For {p}, extract up to three published yearly nameplate capacities in {u}/year. Return options with value, verbatim quote, source_ids and basis. Prioritize the same product in Oman. Omit unrelated quantities.',rr)
-   except RuntimeError:
-    result={}
-   valid=[x for x in items(result,'options') if number(x,'capacity') and evidence(x) and numeric_quote(number(x,'capacity'),str(x.get('quote','')))]
-   if u.strip().casefold() in {'t','tonne','tonnes','metric tonnes'}:
-    product=next((w for w in reversed(re.findall(r'[a-z]{3,}',p.casefold())) if w not in {'green','renewable','production','plant','oman','manufacturing','manufacture','project'}),None)
-    valid=[x for x in valid if mass_capacity(x['quote'],product)==number(x,'capacity')]
-   fallback=capacity_from_excerpt(p,u,rr)
-   if fallback:
-    valid.append(fallback)
-   for item in valid:
-    item['local']=any(local_capacity_source(row) for row in evidence(item))
-   valid.sort(key=lambda item:not item['local'])
-   if not valid:raise RuntimeError('No supported production benchmark was found in the retrieved excerpts. Retry research or enter a preliminary design capacity.')
-   return {'result':{'options':valid[:1]},'sources':list(S.sources)}
-  try:
-   saved=cached('capacity_snapshot_v568',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
-  except Exception as e:st.error(str(e))
- options=[];local_benchmark=False
- for item in (S.done.get('capacity_suggestion',{}).get('options',[]) if (p,u)==(S.project,S.unit) else []):
-  v=number(item,'capacity');rs=evidence(item)
-  if v and rs:
-   local_benchmark=bool(item.get('local'))
-   options.append(v);st.metric('Oman capacity benchmark' if local_benchmark else 'International comparison only',f'{v:,.0f} {u}/year')
-   st.markdown('**Capacity justification**');st.write(item.get('basis'))
-   if not local_benchmark:st.warning('No applicable Oman capacity was verified. Enter a project design basis or approve this comparison provisionally.')
-   with st.expander('Supporting evidence'):st.write(item.get('quote'));links(refs(item))
- chosen=options[0] if options else None
- adopt=local_benchmark or (bool(chosen) and st.checkbox('Use the international comparison as a provisional design basis'))
- if chosen and st.button('Use recommended capacity',disabled=not adopt):
-  item=S.done['capacity_suggestion']['options'][0]
-  S['apply_capacity']=float(chosen);S['capacity_candidate']={'project':p,'unit':u,'value':chosen,'links':[row['url'] for row in evidence(item)]};st.rerun()
- if 'capacity_suggestion' in S.done and not options:st.warning('No matching capacity benchmark found. Retry or enter your target capacity.')
- if start_assessment and (c or mode in cases):
-  selected_capacity=c or cases[mode]['capacity']
-  if (p,u,selected_capacity,mode)!=(S.project,S.unit,S.capacity,S.get('case')):
-   saved_sources=list(S.sources) if (p,u)==(S.project,S.unit) else []
-   reset_downstream();S.sources=saved_sources
-  candidate=S.get('capacity_candidate',{})
-  S.capacity_links=candidate['links'] if (candidate.get('project'),candidate.get('unit'),candidate.get('value'))==(p,u,selected_capacity) else []
-  if S.get('identity')!=(p.strip().casefold(),u.strip().casefold()):
+    response=hydrate_passages(ask(
+      f'For {subject} in the {sector} sector, project {project}, Oman location preference {preferred or "none"}, '
+      f'find preliminary design benchmarks for capacity ({unit}/year), operating hours (hours/year), utilization (percent or fraction), '
+      'and project lifetime (years). Return a JSON object keyed by capacity, hours, utilization, years. Each value must be '
+      '{value,unit,passage_id,basis}, with basis explaining relevance and any comparator limitations. Require the number and unit in the '
+      'cited passage. Distinguish project lifetime from financing or construction duration, and on-stream utilization from unrelated percentages. '
+      'Omit unsupported fields. Do not invent numbers, references or links.',selected),selected)
+   except RuntimeError as exc:
+    response={};st.caption('AI extraction unavailable. Any available cited screening benchmarks are shown below.')
+   for key,target in {'capacity':unit+'/year','hours':'hours/year','utilization':'fraction','years':'years'}.items():
+    raw=response.get(key,{})
+    match=evidence(raw)
+    validated=normalize_observation(raw,target,match)
+    if validated and number(validated,key) is not None and str(raw.get('basis','')).strip():
+     if key=='capacity' and unit.strip().casefold() in {'t','tonne','tonnes','metric tonnes'}:
+      term=next(iter(re.findall(r'[a-z]+',product.casefold())[-1:]),None)
+      if mass_capacity(raw['quote'],term)!=validated['value']:continue
+      local=any(local_capacity_source(row) for row in match)
+      if recommendations.get('capacity',{}).get('local') and not local:continue
+     recommendations[key]={**raw,**validated,'status':'Source-linked benchmark — confirm applicability'}
+   method_url='https://www.nrel.gov/docs/fy15osti/62402.pdf#page=17'
+   for key,value,reason in (
+      ('hours',7884,'NREL Table 1 uses 7,884 on-stream hours in a continuous-process study. Confirm shift schedule and downtime for this plant.'),
+      ('utilization',.90,'NREL Table 1 uses a 90% on-stream basis. This is a preliminary proxy for annual output utilization. Verify demand, operational availability and throughput.'),
+      ('years',30,'NREL Table 1 models a 30-year plant life. Confirm equipment renewal, land tenure and the investor’s study horizon.')):
+    recommendations.setdefault(key,{'value':value,'basis':reason,'status':'Reference screening assumption — approval required',
+                                    'links':[method_url]})
+   S['definition_recommendations']={'signature':signature,'values':recommendations}
+ snapshot=S.get('definition_recommendations',{})
+ suggested=snapshot.get('values',{}) if snapshot.get('signature')==signature and not manual else {}
+ if suggested:
+  st.markdown('**Recommended design basis**')
+  for key,(label,target,_) in fields.items():
+   item=suggested.get(key)
+   if not item:
+    st.caption('No supported capacity benchmark was found. Enter a preliminary design capacity.')
+    continue
+   displayed=item['value']*(100 if key=='utilization' else 1)
+   st.write(f"{label.replace(' (optional initially)','')}: {displayed:,.4g} {target} · {item['status']}")
+   st.caption(item['basis'])
+   for url in item.get('links') or [row['url'] for row in evidence(item)]:
+    st.markdown(f'[Supporting reference]({url})')
+  def use_recommendations():
+   for key,item in suggested.items():
+    if S.get('definition_'+key) is None:
+     value=item['value']
+     S['definition_'+key]=int(value) if key=='years' else float(value*(100 if key=='utilization' else 1))
+  st.button('Use recommendations for blank fields',on_click=use_recommendations)
+ st.caption('Enter or edit the four design values, then approve. Capacity may be left blank while researching, and is required to start the assessment.')
+ if st.button('Approve project definition and continue',type='primary',disabled=not ready or not all(inputs.values())):
+  values={**inputs,'utilization':inputs['utilization']/100}
+  approved={}
+  for key,value in values.items():
+   candidate=suggested.get(key,{})
+   linked=candidate.get('links') or [row['url'] for row in evidence(candidate)]
+   approved[key]=({'value':value,'status':candidate['status'],'basis':candidate['basis'],'links':linked}
+                  if value==candidate.get('value') and (linked or evidence(candidate)) else
+                  {'value':value,'status':'User approved','basis':'User-entered project design basis.','links':[]})
+  identity=(*signature[:4],mode)
+  definition={'sector':sector.strip(),'name':project.strip(),'product':product.strip(),'unit':unit.strip(),
+              'preferred_location':preferred.strip(),'budget':budget,'approved_inputs':approved}
+  if definition!=prior or manual!=bool(S.get('manual')):
+   saved=list(S.sources) if suggested or identity==S.get('identity') else []
+   reset_downstream();S.sources=saved
+  if identity!=S.get('identity'):
    S['manual_inputs']={}
-  S['identity']=(p.strip().casefold(),u.strip().casefold())
-  S['manual']=mode=='Manual (research off)'
-  S.project=p;S.unit=u;S.capacity=selected_capacity;S.case=mode
-  go(3 if mode in cases else 1)
+  for key in values:
+   if approved[key]!=old_inputs.get(key):S.get('manual_inputs',{}).pop(key,None)
+  S.identity=identity
+  S.project=project.strip();S.unit=unit.strip();S.capacity=values['capacity'];S.case=mode;S.manual=manual
+  S.project_definition=definition
+  S.capacity_links=approved['capacity']['links']
+  go(1)
 elif S.step==1:
  from location_screen import assess, WEIGHTS, provisional_site
  import time
+ if preference:=S.get('project_definition',{}).get('preferred_location'):
+  st.caption('Preferred location: '+preference+'. Confirm it during location review.')
  def locations():
   with st.spinner('Discovering individual sites and checking project-specific resources…'):
    start=time.monotonic()
@@ -416,7 +471,7 @@ elif S.step==1:
     for err in result['errors']:st.caption(err)
  else:st.warning('No supported individual location assessment yet. Retry research.')
  with st.expander('Enter a provisional location',expanded=bool(S.get('manual'))), st.form('provisional_location'):
-  manual_site=st.text_input('Provisional industrial location')
+  manual_site=st.text_input('Provisional industrial location',value=S.get('project_definition',{}).get('preferred_location',''))
   if st.form_submit_button('Use provisional location') and manual_site.strip():
    for key in ('engineering','engineering_v55','engineering_v570','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
@@ -497,6 +552,7 @@ elif S.step==3:
  def investment():
 
   out={'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}}
+  out.update(S.get('project_definition',{}).get('approved_inputs',{}))
   if S.get('case') in cases:
    for k,v in cases[S.case].items():
     if k!='capacity':out[k]={'value':v,'status':'Illustrative case only','basis':'Test fixture, not market evidence','links':[]}
@@ -880,7 +936,7 @@ else:
   st.subheader(r['site'])
   if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
   else:st.caption('Missing: '+', '.join(r.get('missing',[])))
- report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'project_definition':S.get('project_definition',{}),'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)
