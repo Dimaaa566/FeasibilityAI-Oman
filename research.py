@@ -115,6 +115,47 @@ def web(q):
         return rows+records
     return cached('web_query_v551', ' '.join(q.casefold().split()), run)
 
+
+def oman_news(project):
+    """Search Oman's public news index using the current project terms."""
+    common={'oman','omani','project','plant','production','manufacture','manufacturing','industrial','facility','assessment'}
+    words=[word for word in re.findall(r'[a-z]{3,}',project.casefold()) if word not in common]
+    if not words:return []
+    query=' '.join(dict.fromkeys(words[:3]))
+    base='https://www.fm.gov.om/wp-json/wp/v2'
+    def run():
+        response=requests.get(base+'/search',params={'search':query,'per_page':10,'subtype':'post'},
+                              timeout=(7,8),allow_redirects=False)
+        response.raise_for_status()
+        if response.status_code!=200:return []
+        hits=[item for item in response.json() if type(item.get('id')) is int and
+              item.get('subtype')=='post' and official_url(item.get('url'))]
+        def fetch(item):
+            try:
+                reply=requests.get(f'{base}/posts/{item["id"]}',params={'_fields':'content'},
+                                   timeout=(7,8),allow_redirects=False)
+                if reply.status_code!=200:return []
+                parser=OfficialPage()
+                parser.feed(reply.json()['content']['rendered'])
+                parser.close()
+                parser.flush()
+                blocks=[text for text in parser.blocks if any(re.search(r'\b'+re.escape(word)+r'\b',text,re.I) for word in words)]
+                return [{'title':unescape(item.get('title','')),'url':item['url'],'text':text,
+                         'kind':'Oman Foreign Ministry live publication'} for text in blocks[:5]]
+            except (requests.RequestException,ValueError,KeyError,TypeError):
+                return []
+        pool=ThreadPoolExecutor(max_workers=6)
+        futures=[pool.submit(fetch,item) for item in hits[:8]]
+        out=[]
+        try:
+            for future in as_completed(futures,timeout=15):out.extend(future.result())
+        except TimeoutError:
+            pass
+        finally:
+            pool.shutdown(wait=False,cancel_futures=True)
+        return out
+    return cached('oman_public_news_v1',query,run)
+
 def scholarly(q):
     response = _get('https://api.openalex.org/works', params={
         'search': q, 'per-page': 8, 'filter': 'is_oa:true', **({'api_key': os.environ['OPENALEX_API_KEY']} if os.getenv('OPENALEX_API_KEY') else {})})
@@ -158,6 +199,8 @@ def _queries(project, extra):
 def _collect(project, extra='', deep=False):
     academic = f'{project} production process technology' if 'greenfield commercial manufacturing' in extra.lower() else f'{project} {extra}'
     jobs = [(web, query) for query in _queries(project, extra)] + [(crossref, academic)]
+    if 'annual production capacity' in extra or 'equipment installed capital' in extra:
+        jobs.append((oman_news,project))
     if os.getenv('OPENALEX_API_KEY'):
         jobs.append((scholarly, academic))
     out, errors = [], []

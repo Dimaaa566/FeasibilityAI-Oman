@@ -203,7 +203,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.7 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.8 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -251,7 +251,7 @@ if S.step==0:
    if not valid:raise RuntimeError('No supported production benchmark was found in the retrieved excerpts. Retry research or enter a preliminary design capacity.')
    return {'result':{'options':valid[:1]},'sources':list(S.sources)}
   try:
-   saved=cached('capacity_snapshot_v566',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
+   saved=cached('capacity_snapshot_v568',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
   except Exception as e:st.error(str(e))
  options=[];local_benchmark=False
  for item in (S.done.get('capacity_suggestion',{}).get('options',[]) if (p,u)==(S.project,S.unit) else []):
@@ -359,9 +359,9 @@ elif S.step==1:
    with st.expander('Location research coverage'):
     for err in result['errors']:st.caption(err)
  else:st.warning('No supported individual location assessment yet. Retry research.')
- with st.expander('Enter a provisional location',expanded=bool(S.get('manual'))):
+ with st.expander('Enter a provisional location',expanded=bool(S.get('manual'))), st.form('provisional_location'):
   manual_site=st.text_input('Provisional industrial location')
-  if st.button('Use provisional location',disabled=not manual_site.strip()):
+  if st.form_submit_button('Use provisional location') and manual_site.strip():
    for key in ('engineering','engineering_v55','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.site=manual_site.strip();S.location_supported=False;S.done['locations']['approved']={'name':S.site,'basis':'User-provided location'};go(2)
@@ -427,11 +427,11 @@ elif S.step==2:
  else:st.warning('No documented route found.');
  if not S.get('manual') and st.button('Retry engineering research'):
   S.done.pop('engineering_v55',None);S.pop('engineering_attempted',None);st.rerun()
- with st.expander('Enter a provisional route',expanded=bool(S.get('manual'))):
+ with st.expander('Enter a provisional route',expanded=bool(S.get('manual'))), st.form('provisional_route'):
   manual_route=st.text_input('Provisional process route')
   manual_blocks=st.text_area('Process stages, one per line')
   manual_equipment=st.text_area('Equipment, one item per line')
-  if st.button('Use provisional route',disabled=not manual_route.strip()):
+  if st.form_submit_button('Use provisional route') and manual_route.strip():
    for key in ('investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
    S.route=manual_route.strip();S.route_supported=False;S.done['engineering']={**result,'selected_route':{'name':S.route,'basis':'User-provided process route','process_blocks':manual_blocks.splitlines(),'equipment':manual_equipment.splitlines()}};go(3)

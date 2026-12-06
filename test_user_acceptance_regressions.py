@@ -25,3 +25,26 @@ def test_location_land_and_logistics_alone_cannot_trigger_recommendation():
     established={'status':'constraint','source_ids':[1]}
     assert not provisional_site({'criteria':{'Land':established,'Logistics':established}})
     assert provisional_site({'criteria':{'Energy':established,'Water':established}})
+
+
+def test_live_government_search_uses_project_keywords(monkeypatch):
+    import research
+
+    class Response:
+        status_code=200
+        def __init__(self,data):self.data=data
+        def raise_for_status(self):pass
+        def json(self):return self.data
+
+    def get(url,**kwargs):
+        assert kwargs['allow_redirects'] is False
+        if url.endswith('/search'):
+            assert kwargs['params']['search']=='recycled polyester'
+            return Response([{'id':12,'subtype':'post','title':'Industrial update','url':'https://www.fm.gov.om/en/example/'}])
+        assert url.endswith('/posts/12')
+        return Response({'content':{'rendered':'<p>The proposed recycled polyester production plant will produce 18,000 tonnes of polyester per year.</p>'}})
+    monkeypatch.setattr(research.requests,'get',get)
+    monkeypatch.setattr(research,'cached',lambda namespace,key,fn:fn())
+    rows=research.oman_news('Oman recycled polyester production plant')
+    assert len(rows)==1 and '18,000' in rows[0]['text']
+    assert rows[0]['kind']=='Oman Foreign Ministry live publication'

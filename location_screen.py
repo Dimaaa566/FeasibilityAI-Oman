@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from datetime import datetime, timezone
-from research import web
+from research import web, oman_news
 from cloud_ai import _complete, parse_object
 
 WEIGHTS = {'Feedstock': 20, 'Energy': 20, 'Water': 15, 'Infrastructure': 10,
@@ -161,6 +161,8 @@ def assess(project, capacity, unit, sources):
                f'{project} Oman industrial port free zone feedstock electricity water',
                'Oman official industrial estates special economic zones locations']
     rows, errors = search(queries)
+    try:rows.extend(oman_news(project))
+    except Exception as exc:errors.append('Oman public news search: '+str(exc))
     discovery = register(rows, sources)
     discovery = list({r['id']: r for r in (list(sources) + discovery) if r.get('text')}.values())
     generic={'plant','project','oman','industrial','manufacture','manufacturing','production','new','assessment'}
