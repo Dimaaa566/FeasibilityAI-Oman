@@ -196,6 +196,25 @@ def crossref(q):
              'text': unescape(re.sub(r'<[^>]+>', ' ', item.get('abstract', ''))),
              'kind': 'Crossref abstract'} for item in response.json()['message']['items']]
 
+def osti(query, subject):
+    """Retrieve research abstracts independently of commercial search snippets."""
+    def run():
+        response = _get('https://www.osti.gov/api/v1/records',
+                        params={'q':query,'rows':12,'language':'English'},
+                        headers={'Accept':'application/json'})
+        rows = []
+        for item in response.json():
+            identifier = str(item.get('osti_id') or '')
+            title = item.get('title') or ''
+            description = item.get('description') or ''
+            if identifier.isdecimal() and description and search_relevance(subject, title, description):
+                rows.append({'url':f'https://www.osti.gov/biblio/{identifier}',
+                             'title':title,'text':unescape(description),
+                             'kind':'US DOE technical research abstract'})
+        return rows
+    return cached('osti-query', [query,subject], run)
+
+
 def _queries(project, extra):
     q = f'{project} {extra}'.strip()
     if 'greenfield commercial manufacturing' in extra.lower():
@@ -218,6 +237,13 @@ def _queries(project, extra):
 def _collect(project, extra='', deep=False):
     academic = f'{project} production process technology' if 'greenfield commercial manufacturing' in extra.lower() else f'{project} {extra}'
     jobs = [(web, query) for query in _queries(project, extra)] + [(crossref, academic)]
+    technical_topics = ('equipment installed capital','greenfield commercial manufacturing','operating costs')
+    if any(topic in extra.lower() for topic in technical_topics):
+        subject = re.sub(r'\b(?:in|oman)\b',' ',project,flags=re.I).strip()
+        topic = ('manufacturing technology process design' if 'greenfield' in extra.lower() else
+                 'material utility consumption operating cost' if 'operating costs' in extra.lower() else
+                 'techno economic capital cost equipment')
+        jobs.append((lambda q:osti(q,subject), f'{subject} {topic}'))
     if 'annual production capacity' in extra or 'equipment installed capital' in extra:
         jobs.append((oman_news,project))
     if os.getenv('OPENALEX_API_KEY'):
@@ -274,7 +300,7 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = ['research-v571', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v573', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))
 
 
