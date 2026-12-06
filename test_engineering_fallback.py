@@ -46,3 +46,32 @@ def test_flat_physical_guesses_cannot_mix_utilities_into_feed_cost():
     rows = draft_inputs(flat,list(flat),{'raw':'OMR/tonne','installation':'OMR'})
     assert list(rows) == ['installation']
     assert rows['installation']['rate'] == .2
+
+
+def test_replay_schema_source_aliases_and_exact_rejection_reasons():
+    import math
+    from engineering_fallback import calculate_recipes
+
+    sources=[{'id':57,'title':'Published energy comparison','url':'https://example.org/study',
+              'text':'A renewable electricity price of U.S.$0.02 per kWhelectric is assumed.'}]
+    specs={'recipes':{
+        'tariff':{'operation':'multiply','inputs':[{'value':'0.02','unit':'USD per kWh','source_ids':[57]}]},
+        'price':{'method':'product','operands':[{'value':.02,'unit':'USD/kWh','source_id':57}]},
+        'labor':{'method':'product','operands':[{'value':55,'unit':'OMR/year','source_id':99}]},
+    }}
+    rejected={}
+    accepted=calculate_recipes(specs,{'tariff':'OMR/kWh','price':'OMR/tonne','labor':'OMR/year'},
+                               {},300,'tonne',sources,lambda item,key:item['value'],rejected)
+    assert math.isclose(accepted['tariff']['value'],.02/2.6008)
+    assert 'does not produce OMR/tonne' in rejected['price']
+    assert 'Passages [99] did not establish 55 OMR/year' in rejected['labor']
+
+
+def test_theoretical_stoichiometry_with_no_extra_operand_requires_approval():
+    from engineering_fallback import calculate_recipes
+
+    specs={'raw':{'method':'stoichiometry','reaction':'2 H₂ + O₂ → 2 H₂O',
+                  'feed':'H2','product':'H2O','operands':[]}}
+    accepted=calculate_recipes(specs,{'raw':'kg/kg'}, {},300,'tonne',[],lambda item,key:item['value'])
+    assert accepted['raw']['value'] > .11
+    assert 'approval required' in accepted['raw']['status']

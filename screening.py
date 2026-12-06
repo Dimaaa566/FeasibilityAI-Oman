@@ -78,7 +78,7 @@ def _positive(value):
     return type(value) in (float,int) and math.isfinite(value) and value>0
 
 
-def draft_inputs(payload, missing, expected):
+def draft_inputs(payload, missing, expected, rejected=None):
     """Validate and retain editable, explicitly hypothetical assumption recipes."""
     if not isinstance(payload,dict):
         return {}
@@ -86,18 +86,22 @@ def draft_inputs(payload, missing, expected):
     if not isinstance(payload,dict):
         return {}
     draft={}
+    rejected = {} if rejected is None else rejected
     for key in missing:
         spec=payload.get(key)
         unit=spec.get('unit') if isinstance(spec,dict) else None
         if not isinstance(unit,str) or unit.replace(' ','').casefold()!=expected[key].replace(' ','').casefold() or not _basis(spec):
+            rejected[key]=f'Unit {unit!r} differs from {expected[key]} or a rationale was absent'
             continue
         if spec.get('method')=='quantity_rate' and key in PRODUCTS:
             unit_name=expected[key].removeprefix('OMR/')
             quantity_unit,rate_unit,_=PRODUCTS[key]
             if (spec.get('quantity_unit')!=quantity_unit.format(unit=unit_name) or
                     spec.get('rate_unit')!=rate_unit.format(unit=unit_name)):
+                rejected[key]='Quantity and rate units do not match the specified cost basis'
                 continue
-        if spec.get('method') in ('direct', None):
+        explicit_na=spec.get('not_applicable') is True and type(spec.get('value')) in (float,int) and spec['value']==0 and len(_basis(spec))>=15
+        if spec.get('method') in ('direct', None) and not (explicit_na and key not in {'equipment','price','capacity'}):
             if key in FACTORS:
                 driver, _ = FACTORS[key]
                 label = r'(?:bare\s+)?equipment(?:\s+cost)?' if driver == 'equipment' else r'labou?r(?:\s+cost)?'
@@ -108,13 +112,16 @@ def draft_inputs(payload, missing, expected):
                     rate = float(factor[1]) if factor else float(percent[1])/100
                     spec = {**spec, 'method':'factor', 'rate':rate}
                 else:
+                    rejected[key]='No explicit rate linked to the applicable cost driver'
                     continue
             elif key in {'equipment','raw','water','energy','gas','other','waste','logistics','labor'}:
                 # Exact published observations are handled upstream. These fallback
                 # quantities need a reproducible typed calculation or a user entry.
+                rejected[key]='Physical input was a flat guess without a reproducible calculation'
                 continue
         # Preserve the existing guard against tonne/kg confusion in direct assumptions.
-        if expected[key].endswith('/tonne') and re.search(r'(?i)(?:/|\bper\s+)(?:kg|kilograms?)\b', _basis(spec)):
+        if spec.get('method') in ('direct',None) and expected[key].endswith('/tonne') and re.search(r'(?i)(?:/|\bper\s+)(?:kg|kilograms?)\b', _basis(spec)):
+            rejected[key]='The rationale uses a kilogram basis for a per-tonne estimate'
             continue
         draft[key]=spec
     return draft

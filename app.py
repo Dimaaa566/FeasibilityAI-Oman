@@ -1,7 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
-from engineering_fallback import calculate_recipes
+from engineering_fallback import calculate_recipes, recipe_map
 from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, export_price_comparisons, mass_capacity, normalize_observation, scoped_ratio
 from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
@@ -55,7 +55,7 @@ def ask_screening(prompt, records=()):
  return parse_object(complete(instruction+prompt+'\nPublic context:\n'+excerpts,json_mode=True))
 
 EQUATION_INSTRUCTIONS = (
- 'Alongside any screening assumptions, return calculations keyed by requested input. '
+ 'Return calculations keyed by requested input. '
  'Recipe schema: method, operands, basis. Methods: product, quotient (first divided by rest), sum, '
  'capacity_scaling (bare cost, comparable capacity, exponent in order; comparable_scope true), '
  'stoichiometry (balanced reaction in A + B -> C notation, feed formula, product formula, and operands). '
@@ -75,7 +75,15 @@ def resolve_draft(draft, approved):
  equations=draft.get('calculations',{})
  derived=calculate_recipes(equations,targets,approved,S.capacity,S.unit,S.sources,number)
  legacy=calculate_draft(draft['recipes'],{**approved,**derived},S.capacity,number)
- downstream=calculate_recipes(equations,targets,{**approved,**derived,**legacy},S.capacity,S.unit,S.sources,number)
+ rejected={}
+ downstream=calculate_recipes(equations,targets,{**approved,**derived,**legacy},S.capacity,S.unit,S.sources,number,rejected)
+ for key,spec in draft['recipes'].items():
+  if key in approved or key in derived or key in legacy or key in downstream or key in rejected:
+   continue
+  driver=FACTORS.get(key,(None,))[0] if spec.get('method')=='factor' else None
+  rejected[key]=(f'Required cost driver {driver} is unresolved' if driver and driver not in {**approved,**derived,**legacy}
+                else f"{spec.get('method','direct')} screening recipe failed numeric, scope, scaling or applicability checks")
+ draft['validation_rejections']=rejected
  return {**legacy,**derived,**downstream}
 
 
@@ -118,7 +126,7 @@ def observation_sources(item,records):
  supplied={row['id'] for row in records}
  return [row for row in evidence(item) if row['id'] in supplied]
 
-def extract(keys,records=None,benchmark_sink=None):
+def extract(keys,records=None,benchmark_sink=None,trace=None):
  records=S.sources if records is None else records
  benchmark_prompt=''
  if benchmark_sink is not None:
@@ -147,12 +155,25 @@ def extract(keys,records=None,benchmark_sink=None):
      'References':[source['url'] for source in sources]})
  out={}
  for k in keys:
-  item=result.get(k,{})
-  if not isinstance(item,dict):continue
-  normalized=normalize_observation(item,targets[k],observation_sources(item,records))
-  if k=='equipment' and not equipment_only(item.get('quote','')):continue
-  if normalized and number(normalized,k) is not None and normalized['value']>0:
-   out[k]=normalized
+  item=result.get(k)
+  if not isinstance(item,dict):
+   reason='No numerical observation returned'
+  else:
+   matched=observation_sources(item,records)
+   normalized=normalize_observation(item,targets[k],matched)
+   if not matched:
+    reason='Source ID or verbatim evidence did not match a supplied passage'
+   elif k=='equipment' and not equipment_only(item.get('quote','')):
+    reason='Quotation does not establish bare equipment scope'
+   elif normalized is None:
+    reason=f"Could not verify {item.get('value')} {item.get('unit')} in the cited passage or convert it to {targets[k]}"
+   elif number(normalized,k) is None or normalized['value']<=0:
+    reason='Value outside allowable range or zero lacks applicability review'
+   else:
+    out[k]=normalized
+    reason='Cited numerical observation accepted for review'
+  if trace is not None:
+   trace[k]={'extraction':reason,'extraction_sources':[row['id'] for row in records]}
  model=result.get('cost_recipes')
  if isinstance(model,dict):
   for k in recipe_keys-out.keys():
@@ -231,7 +252,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.8 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.9 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -512,6 +533,7 @@ elif S.step==3:
    'plant capacity utilization operating hours project lifetime loan interest financing discount rate published feasibility study',
   ]
   benchmarks=[]
+  extraction_trace={}
   with st.spinner('Collecting investment evidence and validating cited values…'):
    project=S.project
    with ThreadPoolExecutor(max_workers=4) as pool:
@@ -526,11 +548,13 @@ elif S.step==3:
     keys=[key for key in group if key not in out]
     chosen=relevant(rows,[COSTS[key] for key in keys if key in COSTS],12)
     if not keys or not chosen:continue
-    try:out.update(extract(keys,chosen,benchmarks if index==0 else None))
-    except RuntimeError as exc:st.warning('Investment evidence group unavailable: '+str(exc))
-  return {**out,'_benchmarks':benchmarks}
+    try:out.update(extract(keys,chosen,benchmarks if index==0 else None,extraction_trace))
+    except RuntimeError as exc:
+     for key in keys:extraction_trace[key]={'extraction':'AI request failed: '+str(exc),'extraction_sources':[row['id'] for row in chosen]}
+  return {**out,'_benchmarks':benchmarks,'_extraction_trace':extraction_trace}
  proposed=dict(run_once('investment_v55',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
  proposed.pop('_benchmarks',None)
+ extraction_trace=proposed.pop('_extraction_trace',{})
  benchmarks=investment_comparisons()
  if benchmarks:
   with st.expander('Published project-wide investment comparisons'):
@@ -602,6 +626,7 @@ elif S.step==3:
   expected={key:units[key].replace('unit',S.unit) for key in remaining}
   additions=dict(previous.get('recipes',{}))
   calculations=dict(previous.get('calculations',{}))
+  trace={key:dict(value) for key,value in extraction_trace.items()}
   retained=resolve_draft({'recipes':additions,'calculations':calculations},{**proposed,**seed})
   pending=[key for key in remaining if key not in retained]
   known={key:round(item['value'],7) for key,item in {**proposed,**seed}.items()}
@@ -616,15 +641,31 @@ elif S.step==3:
    if not keys:continue
    try:
     excerpts=relevant(S.sources,[COSTS[key] for key in keys if key in COSTS],5) or excerpts
-    payload=ask_screening(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Use a value derived for this project and explain its basis. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For quantity_rate include quantity, rate, quantity_unit and rate_unit. Raw and waste quantity MUST be tonne/{S.unit} of product, rate OMR/tonne of material. Logistics: km × OMR/{S.unit}/km. Labor: FTE × OMR/FTE/year. Never use plant annual throughput as a per-unit material use or as route distance. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts. '+EQUATION_INSTRUCTIONS,excerpts)
-    additions.update(draft_inputs(payload,keys,expected))
-    if isinstance(payload.get('calculations'),dict):calculations.update({k:v for k,v in payload['calculations'].items() if k in keys})
+    payload=ask_screening(context+f' Requested inputs: { {k:expected[k] for k in keys} }. '
+      'Return parameters for direct finance or operating assumptions (unit, value and specific basis). '
+      'Keep equipment and resource equations in calculations. No unsupported costs or zero substitutions. '
+      'For an inactive item only, set not_applicable true and explain. '
+      'Avoid double counting utilities and inputs. A price assumption needs an identified product and market proxy. '
+      +EQUATION_INSTRUCTIONS,excerpts)
+    direct_rejections={}
+    direct=draft_inputs(payload,keys,expected,direct_rejections)
+    additions.update(direct)
+    equations=payload.get('calculations',{})
+    if isinstance(equations,dict):calculations.update({k:v for k,v in recipe_map(equations,keys).items() if isinstance(v,dict)})
+    for key in keys:
+     raw=recipe_map(payload,keys).get(key)
+     trace.setdefault(key,{}).update({'sources_considered':[row['id'] for row in excerpts],
+                 'interpretation':('Structured equation received' if key in calculations else
+                   'Screening input received' if key in direct else
+                   direct_rejections.get(key,'Returned input did not meet screening schema or scope') if raw is not None else
+                   'No usable input returned by AI')})
     if 'price' in keys and 'price' not in seed:
      from research import trade_report_excerpts
      trade_rows=register_evidence(trade_report_excerpts(payload.get('trade_hs')),[])
      offers=export_price_comparisons(S.project,S.unit,trade_rows)
      if len(offers)==1:seed['price']=offers[0]
-   except RuntimeError as exc:st.warning(str(exc))
+   except RuntimeError as exc:
+    for key in keys:trace[key]={'interpretation':'Initial AI request failed: '+str(exc),'sources_considered':[row['id'] for row in excerpts]}
   first=resolve_draft({'recipes':additions,'calculations':calculations},{**proposed,**seed})
   physical={'equipment','installation','construction','infrastructure','raw','water','energy','gas','other','waste','labor','maintenance','logistics'}
   gaps=[key for key in remaining if key not in seed and (key not in first or (key in physical and first[key].get('method')=='direct'))]
@@ -659,14 +700,22 @@ elif S.step==3:
       'For water or feed, calculate the mass balance with an element-balanced equation or documented yield, then apply separately identified conversion or loss assumptions. '
       'Exclude water, gas and electricity from raw-material cost when those utilities have their own lines. '
       'For a quantity lacking a defensible numerical basis, omit the recipe. '
-      'Use refs only for previously approved compatible quantities. '+EQUATION_INSTRUCTIONS)
+      'Use ref only for an existing named parameter. For a justified unknown operand, label it assumption:true and give the engineering rationale. '
+      'For a balanced theoretical mass ratio in kg/kg set operands to an empty array. '
+      'Return the equation specification even when some of its operands need informed preliminary assumptions. '+EQUATION_INSTRUCTIONS)
      payload=ask(request,focused) if focused else ask_screening(request,focused)
-     equations=payload.get('calculations',payload)
-     if isinstance(equations,dict):calculations.update({k:v for k,v in equations.items() if k in subset})
+     equations=recipe_map(payload,subset)
+     for key in subset:
+      trace.setdefault(key,{})['retry_sources']=[row['id'] for row in focused]
+      if key in equations:
+       calculations[key]=equations[key]
+       trace[key]['retry']='Equation candidate received' if isinstance(equations[key],dict) else 'AI returned null or a non-object instead of an equation'
+      else:
+       trace[key]['retry']='AI returned no structured equation for this input'
     except RuntimeError as exc:
-     st.warning(str(exc))
-     break
-  return {'seed':seed,'recipes':additions,'calculations':calculations,'adopted':False}
+     for key in subset:
+      trace.setdefault(key,{})['retry']='Equation request failed: '+str(exc)
+  return {'seed':seed,'recipes':additions,'calculations':calculations,'trace':trace,'adopted':False}
 
  if missing and not S.get('manual') and st.button('Build preliminary engineering estimate'):
   with st.spinner('Building a source-informed estimate and a range for each major driver…'):
@@ -679,6 +728,16 @@ elif S.step==3:
   seeds={key:value for key,value in draft['seed'].items() if key not in direct}
   estimates=resolve_draft(draft,{**direct,**seeds})
   preview={**seeds,**estimates}
+  trace_rows=[]
+  for key,details in draft.get('trace',{}).items():
+   status=('Already provided' if key in direct else 'Approved estimate' if key in preview and draft['adopted'] else
+           'Calculated or proposed; approval required' if key in preview else
+           draft.get('validation_rejections',{}).get(key,
+             details.get('retry') or details.get('interpretation','No usable estimate')))
+   trace_rows.append({'Input':key,**details,'outcome':status})
+  if trace_rows:
+   with st.expander('Engineering estimate validation details'):
+    st.dataframe(pd.DataFrame(trace_rows),hide_index=True)
   if preview:
    st.warning('Confirm the preliminary assumptions. Published proxies and hypothetical inputs retain separate labels in the report.')
    st.dataframe(pd.DataFrame([{'Parameter':k,'Value':v['value'],'Unit':units[k].replace('/unit','/'+S.unit),
@@ -868,7 +927,7 @@ else:
   st.subheader(r['site'])
   if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
   else:st.caption('Missing: '+', '.join(r.get('missing',[])))
- report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)

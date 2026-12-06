@@ -13,7 +13,7 @@ ATOMIC_WEIGHTS = dict(H=1.008, C=12.011, N=14.007, O=15.999, S=32.06, Cl=35.45,
 
 def stoichiometric_ratio(reaction, feed, product):
     """Return kg of feed per kg of product for a balanced, simple molecular reaction."""
-    sides = reaction.split('->')
+    sides = re.sub(r'[→⟶⇒]', '->', reaction.translate(str.maketrans('₀₁₂₃₄₅₆₇₈₉','0123456789'))).split('->')
     if len(sides) != 2:
         raise ValueError('Expected reactants -> products')
     balances, masses = [], []
@@ -71,7 +71,18 @@ def unit_spec(unit, product_unit):
     return {k:v for k,v in dims.items() if v}, factor
 
 
-def calculate_recipes(payload, targets, approved, capacity, product_unit, sources, validate):
+def recipe_map(payload, keys):
+    if not isinstance(payload,dict):
+        return {}
+    for wrapper in ('calculations','recipes','parameters'):
+        if isinstance(payload.get(wrapper),dict):
+            nested = recipe_map(payload[wrapper],keys)
+            if nested:
+                return nested
+    return {key:payload[key] for key in keys if key in payload}
+
+
+def calculate_recipes(payload, targets, approved, capacity, product_unit, sources, validate, rejected=None):
     """Validate evidence at each leaf and dimensional consistency at each result."""
     if not isinstance(payload, dict):
         return {}
@@ -90,23 +101,45 @@ def calculate_recipes(payload, targets, approved, capacity, product_unit, source
                 return row['value'], targets[key], row.get('links',[]), 'assumption' in row['status'].lower(), key
             raise ValueError('Unknown input reference')
         value, unit = spec.get('value'), spec.get('unit')
+        if isinstance(value,str) and re.fullmatch(r'[+]?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+-]?\d+)?',value.strip()):
+            value=float(value.strip().replace(',',''))
         if type(value) not in (int,float) or not math.isfinite(value) or value <= 0 or not isinstance(unit,str):
             raise ValueError('Operand requires a positive quantity with units')
-        row = source_by_id.get(str(spec.get('passage_id','')).strip('[] '))
-        if row:
-            observation = normalize_observation({**spec,'quote':row['text']},unit,[row])
+        ids = spec.get('passage_id',spec.get('source_id',spec.get('source_ids',[])))
+        if not isinstance(ids,list):
+            ids=[ids]
+        for identifier in ids:
+            row=source_by_id.get(str(identifier).strip('[] '))
+            if not row:
+                continue
+            provided=spec.get('quote')
+            quote=row['text']
+            if isinstance(provided,str) and provided.strip():
+                normal=lambda text:' '.join(text.casefold().split())
+                if normal(provided) not in normal(quote):
+                    continue
+                quote=provided
+            observation=normalize_observation({**spec,'value':value,'quote':quote},unit,[row])
             if observation:
-                return value, unit, observation['links'], False, str(spec.get('basis') or row['title'])[:220]
+                return value,unit,observation['links'],False,str(spec.get('basis') or row['title'])[:220]
         if spec.get('assumption') is True and isinstance(spec.get('basis'),str) and len(spec['basis'].strip()) >= 16:
             return value,unit,[],True,spec['basis'].strip()[:220]
-        raise ValueError('Operand lacks a matching quote or an explicit assumption')
+        if not ids:
+            raise ValueError('No passage ID or explicitly justified assumption for this operand')
+        raise ValueError(f'Passages {ids} did not establish {value:g} {unit}; check ID, wording and unit')
 
     def calculation(spec, key):
-        method = spec.get('method')
-        items = spec.get('operands')
-        if not isinstance(items,list) or not 1 <= len(items) <= 5:
+        method = spec.get('method',spec.get('operation'))
+        method = {'ratio':'quotient','multiply':'product','divide':'quotient','scaling':'capacity_scaling'}.get(str(method),method)
+        items = spec.get('operands',spec.get('inputs'))
+        if not isinstance(items,list) or len(items)>5 or (not items and method!='stoichiometry'):
             raise ValueError('Incorrect operand count')
-        args = [operand(item) for item in items]
+        args=[]
+        for index,item in enumerate(items,1):
+            try:
+                args.append(operand(item))
+            except (ValueError,TypeError,OverflowError) as exc:
+                raise ValueError(f'Operand {index}: {exc}') from exc
         target_dims, scale = unit_spec(targets[key],product_unit)
         dimensions = Counter()
         if method == 'capacity_scaling' and len(args)==3:
@@ -134,7 +167,7 @@ def calculate_recipes(payload, targets, approved, capacity, product_unit, source
                         dimensions[name] += power*sign
                 values.append((value*multiplier)**sign)
             if method != 'sum' and {k:v for k,v in dimensions.items() if v} != target_dims:
-                raise ValueError('Equation does not match the requested dimension')
+                raise ValueError(f'{method} of {[arg[1] for arg in args]} does not produce {targets[key]}')
             result = (sum(values) if method=='sum' else math.prod(values))/scale
             formula = {'product':'Product of inputs','quotient':'First input divided by the remaining inputs',
                        'sum':'Sum of inputs','stoichiometry':'Balanced reaction feed-to-product mass ratio × process inputs'}[method]
@@ -157,18 +190,22 @@ def calculate_recipes(payload, targets, approved, capacity, product_unit, source
                 'basis':f'{formula}: {desc}. Result {result:.6g} {targets[key]}. {str(spec.get("basis") or "")[:400]}',
                 'depends_on':[item['ref'] for item in items if isinstance(item.get('ref'),str)]}
 
-    recipes = payload.get('calculations',payload)
-    if not isinstance(recipes,dict):
-        return {}
-    pending = {key:spec for key,spec in recipes.items() if key in targets and key not in approved and isinstance(spec,dict)}
+    pending={key:spec for key,spec in recipe_map(payload,targets).items() if key not in approved}
+    failures={}
     for _ in range(len(pending)):
-        before = len(resolved)
+        before=len(resolved)
         for key,spec in pending.items():
-            if key not in resolved:
-                try:
-                    resolved[key] = calculation(spec,key)
-                except (ValueError,TypeError,OverflowError,ZeroDivisionError):
-                    continue
-        if before == len(resolved):
+            if key in resolved:
+                continue
+            try:
+                if not isinstance(spec,dict):
+                    raise ValueError('The AI returned no structured equation')
+                resolved[key]=calculation(spec,key)
+                failures.pop(key,None)
+            except (ValueError,TypeError,OverflowError,ZeroDivisionError) as exc:
+                failures[key]=str(exc)
+        if before==len(resolved):
             break
+    if rejected is not None:
+        rejected.update(failures)
     return resolved

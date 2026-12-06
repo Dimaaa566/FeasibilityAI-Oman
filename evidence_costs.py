@@ -8,8 +8,9 @@ NUMBER = r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
 ALIASES = {
     'tonne': r'(?:metric\s+ton(?:ne)?s?|tonnes?|t)',
     'kg': r'(?:kilograms?|kg)',
-    'kWh': r'kwh',
-    'MWh': r'mwh',
+    'kWh': r'kwh(?:electric|e\b)?',
+    'MWh': r'mwh(?:electric|e\b)?',
+    'hour': r'(?:hours?|hrs?|h)',
     'MJ': r'mj',
     'GJ': r'gj',
     'L': r'(?:lit(?:er|re)s?|l)',
@@ -24,8 +25,8 @@ MONEY = {'USD': r'(?:USD|US\s*dollars?)', 'OMR': r'(?:OMR|RO|Omani\s+rials?)', '
 
 
 def canonical(unit):
-    compact=str(unit).strip().replace('³','3').replace(' ','').casefold()
-    aliases={'tonnes':'tonne','metrictonnes':'tonne','metrictonne':'tonne','yr':'year','litre':'l','litres':'l','liter':'l','liters':'l'}
+    compact=re.sub(r'\s+per\s+', '/', str(unit).strip().casefold()).replace('³','3').replace(' ','')
+    aliases={'tonnes':'tonne','metrictonnes':'tonne','metrictonne':'tonne','yr':'year','annum':'year','hrs':'hour','hr':'hour','hours':'hour','usd$':'usd','us$':'usd','mwh_e':'mwh','kwh_e':'kwh','kwh-electric':'kwh','litre':'l','litres':'l','liter':'l','liters':'l'}
     return '/'.join(aliases.get(part,part) for part in compact.split('/'))
 
 
@@ -40,7 +41,7 @@ def quote_number(quote, value, unit):
     if unit == 'scalingexponent':
         return any(math.isclose(float(n),value) for n in
                    re.findall(rf'(?i)\b(?:cost scaling exponent|scaling exponent|exponent)\s*(?:of|is|:|=)?\s*({NUMBER})',quote))
-    if unit in ('years','hours/year'):
+    if unit in ('years','hour/year'):
         suffix = r'(?:years?|yrs?)' if unit=='years' else r'(?:hours?|hrs?|h)\s*(?:/|per\s+)\s*(?:years?|yr|annum)'
         return any(math.isclose(float(n.replace(',','')),value) for n in
                    re.findall(rf'(?<![\w.-])({NUMBER})\s*{suffix}\b',quote,re.I))
