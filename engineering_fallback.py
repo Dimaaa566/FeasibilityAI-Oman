@@ -1,0 +1,174 @@
+"""Calculate screening estimates from cited or explicitly assumed engineering inputs."""
+from collections import Counter
+import math
+import re
+
+from evidence_costs import USD_PER_OMR, canonical, normalize_observation
+
+
+ATOMIC_WEIGHTS = dict(H=1.008, C=12.011, N=14.007, O=15.999, S=32.06, Cl=35.45,
+                      Na=22.99, K=39.098, Ca=40.078, Mg=24.305, Si=28.085,
+                      Al=26.982, Fe=55.845, P=30.974, F=18.998)
+
+
+def stoichiometric_ratio(reaction, feed, product):
+    """Return kg of feed per kg of product for a balanced, simple molecular reaction."""
+    sides = reaction.split('->')
+    if len(sides) != 2:
+        raise ValueError('Expected reactants -> products')
+    balances, masses = [], []
+    for side in sides:
+        counts, species = Counter(), {}
+        for term in side.split('+'):
+            match = re.fullmatch(r'\s*(\d*)\s*([A-Z][A-Za-z0-9]*)\s*', term)
+            if not match:
+                raise ValueError('Unsupported chemical formula')
+            count, formula = match.groups()
+            coefficient = int(count or 1)
+            tokens = re.findall(r'([A-Z][a-z]?)(\d*)', formula)
+            if (not coefficient or formula in species or not tokens or
+                ''.join(a+b for a,b in tokens) != formula or any(a not in ATOMIC_WEIGHTS for a,b in tokens)):
+                raise ValueError('Unsupported reaction term')
+            for element, amount in tokens:
+                counts[element] += coefficient * int(amount or 1)
+            species[formula] = coefficient * sum(ATOMIC_WEIGHTS[a]*int(b or 1) for a,b in tokens)
+        balances.append(counts)
+        masses.append(species)
+    if balances[0] != balances[1] or feed not in masses[0] or product not in masses[1]:
+        raise ValueError('Unbalanced reaction or incompatible species')
+    return masses[0][feed] / masses[1][product]
+
+
+def unit_spec(unit, product_unit):
+    """Map a compound unit to dimensions and a conversion to the internal basis."""
+    unit = canonical(unit)
+    base = {
+        'omr': ('currency', 1), 'usd': ('currency', 1/USD_PER_OMR), 'baisa': ('currency', .001),
+        'kg': ('mass', .001), 't': ('mass', 1), 'tonne': ('mass', 1),
+        'l': ('volume', .001), 'm3': ('volume', 1),
+        'kwh': ('energy', 1), 'mwh': ('energy', 1000), 'gj': ('energy', 1000/3.6),
+        'mj': ('energy', 1/3.6), 'year': ('time', 8760), 'years': ('time', 8760),
+        'h': ('time', 1), 'hour': ('time', 1), 'hours': ('time', 1),
+        'km': ('distance', 1), 'fte': ('staff', 1),
+        'kw': ('power', 1), 'mw': ('power', 1000),
+    }
+    base.setdefault(canonical(product_unit), ('product', 1))
+    dims, factor = Counter(), 1.
+    for i, token in enumerate(unit.split('/')):
+        power = 1 if i == 0 else -1
+        if token in {'fraction','1','%','percent'}:
+            factor *= (.01 if token in {'%','percent'} else 1.) ** power
+        elif token in base:
+            name, scale = base[token]
+            if name == 'power':
+                dims['energy'] += power
+                dims['time'] -= power
+            else:
+                dims[name] += power
+            factor *= scale ** power
+        else:
+            raise ValueError(f'Unsupported unit {token}')
+    return {k:v for k,v in dims.items() if v}, factor
+
+
+def calculate_recipes(payload, targets, approved, capacity, product_unit, sources, validate):
+    """Validate evidence at each leaf and dimensional consistency at each result."""
+    if not isinstance(payload, dict):
+        return {}
+    source_by_id = {str(row['id']): row for row in sources}
+    resolved = {}
+
+    def operand(spec):
+        if not isinstance(spec, dict):
+            raise ValueError('Missing operand')
+        key = spec.get('ref')
+        if isinstance(key, str):
+            if key == 'capacity':
+                return capacity, product_unit+'/year', [], False, 'approved nameplate capacity'
+            row = approved.get(key) or resolved.get(key)
+            if row and key in targets:
+                return row['value'], targets[key], row.get('links',[]), 'assumption' in row['status'].lower(), key
+            raise ValueError('Unknown input reference')
+        value, unit = spec.get('value'), spec.get('unit')
+        if type(value) not in (int,float) or not math.isfinite(value) or value <= 0 or not isinstance(unit,str):
+            raise ValueError('Operand requires a positive quantity with units')
+        row = source_by_id.get(str(spec.get('passage_id','')).strip('[] '))
+        if row:
+            observation = normalize_observation({**spec,'quote':row['text']},unit,[row])
+            if observation:
+                return value, unit, observation['links'], False, str(spec.get('basis') or row['title'])[:220]
+        if spec.get('assumption') is True and isinstance(spec.get('basis'),str) and len(spec['basis'].strip()) >= 16:
+            return value,unit,[],True,spec['basis'].strip()[:220]
+        raise ValueError('Operand lacks a matching quote or an explicit assumption')
+
+    def calculation(spec, key):
+        method = spec.get('method')
+        items = spec.get('operands')
+        if not isinstance(items,list) or not 1 <= len(items) <= 5:
+            raise ValueError('Incorrect operand count')
+        args = [operand(item) for item in items]
+        target_dims, scale = unit_spec(targets[key],product_unit)
+        dimensions = Counter()
+        if method == 'capacity_scaling' and len(args)==3:
+            cost, reference, exponent = args
+            if unit_spec(cost[1],product_unit)[0] != target_dims or unit_spec(reference[1],product_unit)[0] != unit_spec(product_unit+'/year',product_unit)[0] or unit_spec(exponent[1],product_unit)[0]:
+                raise ValueError('Incompatible capacity scaling units')
+            ratio = capacity*unit_spec(product_unit+'/year',product_unit)[1]/(reference[0]*unit_spec(reference[1],product_unit)[1])
+            power = exponent[0]*unit_spec(exponent[1],product_unit)[1]
+            if not .5 <= ratio <= 2 or not 0 < power <= 1 or spec.get('comparable_scope') is not True:
+                raise ValueError('Scaling outside supported scope')
+            result = cost[0]*unit_spec(cost[1],product_unit)[1]/scale*ratio**power
+            formula = f'Benchmark × ({ratio:.5g})^{power:.5g}'
+        else:
+            if method not in ('product','quotient','sum','stoichiometry'):
+                raise ValueError('Unsupported equation')
+            values=[]
+            for i,(value,unit,*_) in enumerate(args):
+                dims, multiplier = unit_spec(unit,product_unit)
+                sign = -1 if method == 'quotient' and i else 1
+                if method=='sum':
+                    if dims != target_dims:
+                        raise ValueError('Incompatible sum')
+                else:
+                    for name,power in dims.items():
+                        dimensions[name] += power*sign
+                values.append((value*multiplier)**sign)
+            if method != 'sum' and {k:v for k,v in dimensions.items() if v} != target_dims:
+                raise ValueError('Equation does not match the requested dimension')
+            result = (sum(values) if method=='sum' else math.prod(values))/scale
+            formula = {'product':'Product of inputs','quotient':'First input divided by the remaining inputs',
+                       'sum':'Sum of inputs','stoichiometry':'Balanced reaction feed-to-product mass ratio × process inputs'}[method]
+            if method=='stoichiometry':
+                if canonical(product_unit) not in {'tonne','kg','t'}:
+                    raise ValueError('Stoichiometry requires a mass product basis')
+                reaction = spec.get('reaction')
+                if not isinstance(reaction,str) or len(reaction)>180:
+                    raise ValueError('Missing reaction')
+                ratio = stoichiometric_ratio(reaction,spec.get('feed'),spec.get('product'))
+                result *= ratio
+                formula += f' ({reaction}; mass ratio {ratio:.5g})'
+        if not math.isfinite(result) or result <= 0 or validate({'value':result},key) is None:
+            raise ValueError('Result outside the allowable range')
+        hypothetical = method=='stoichiometry' or any(arg[3] for arg in args)
+        links = list(dict.fromkeys(link for arg in args for link in arg[2]))
+        desc = '; '.join(f'{arg[0]:.6g} {arg[1]} ({arg[4]})' for arg in args)
+        return {'value':result,'method':method,'links':links,
+                'status':'Calculated screening assumption — approval required' if hypothetical or not links else 'Engineering estimate — calculated from cited inputs',
+                'basis':f'{formula}: {desc}. Result {result:.6g} {targets[key]}. {str(spec.get("basis") or "")[:400]}',
+                'depends_on':[item['ref'] for item in items if isinstance(item.get('ref'),str)]}
+
+    recipes = payload.get('calculations',payload)
+    if not isinstance(recipes,dict):
+        return {}
+    pending = {key:spec for key,spec in recipes.items() if key in targets and key not in approved and isinstance(spec,dict)}
+    for _ in range(len(pending)):
+        before = len(resolved)
+        for key,spec in pending.items():
+            if key not in resolved:
+                try:
+                    resolved[key] = calculation(spec,key)
+                except (ValueError,TypeError,OverflowError,ZeroDivisionError):
+                    continue
+        if before == len(resolved):
+            break
+    return resolved

@@ -1,6 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
+from engineering_fallback import calculate_recipes
 from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, export_price_comparisons, mass_capacity, normalize_observation, scoped_ratio
 from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
@@ -52,6 +53,31 @@ def ask_screening(prompt, records=()):
               'For duties and import shares use equipment purchases. For feed and product economics verify the OMR per product unit basis. '
               'For direct entries return value, unit, and basis. Use not_applicable only for explicitly inactive scenario items. ')
  return parse_object(complete(instruction+prompt+'\nPublic context:\n'+excerpts,json_mode=True))
+
+EQUATION_INSTRUCTIONS = (
+ 'Alongside any screening assumptions, return calculations keyed by requested input. '
+ 'Recipe schema: method, operands, basis. Methods: product, quotient (first divided by rest), sum, '
+ 'capacity_scaling (bare cost, comparable capacity, exponent in order; comparable_scope true), '
+ 'stoichiometry (balanced reaction in A + B -> C notation, feed formula, product formula, and operands). '
+ 'Operands are either {ref: existing_key} or {value, unit, passage_id, basis}; use assumption:true with a specific rationale '
+ 'for a preliminary operand without a matching published value. Never invent citations. '
+ 'Model water volume by dividing mass intensity by density, utility intensity by operating power divided by throughput, '
+ 'material cost by material intensity multiplied by delivered price, equipment by sized duty times same-scope unit cost, '
+ 'working capital by cost rate times inventory duration, and installed cost lines by disjoint scoped factors when applicable. '
+ 'For stoichiometry the balanced mass ratio is applied automatically; supply remaining conversion, yield, density or price operands only. '
+ 'Use compatible compound units like tonne/year, OMR/tonne, tonne/m3, m3/tonne, kW, OMR/kW, and fraction. '
+ 'Exclude unsupported or overlapping scopes. Every operand must have the units printed in its source or be explicitly hypothetical.'
+)
+
+
+def resolve_draft(draft, approved):
+ targets={key:unit.replace('unit',S.unit) for key,unit in units.items()}
+ equations=draft.get('calculations',{})
+ derived=calculate_recipes(equations,targets,approved,S.capacity,S.unit,S.sources,number)
+ legacy=calculate_draft(draft['recipes'],{**approved,**derived},S.capacity,number)
+ downstream=calculate_recipes(equations,targets,{**approved,**derived,**legacy},S.capacity,S.unit,S.sources,number)
+ return {**legacy,**derived,**downstream}
+
 
 def items(result, key):
  values=result.get(key)
@@ -205,7 +231,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.5 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.6 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -380,12 +406,20 @@ elif S.step==2:
   result=hydrate_passages(result,rr[:16])
   from technology import group_stages, normalize_comparisons
   cited=normalize_comparisons(result,[row['id'] for row in rr])
-  if not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in cited):
+  choices=list(dict.fromkeys(str(value).strip() for route in items(result,'routes')
+      for value in (route.get('technology_choices') or []) if isinstance(value,str) and value.strip()))[:4]
+  if choices:
+   from location_screen import search
+   criteria=('commercial maturity scalability','energy efficiency utilities','equipment capital operating costs','environment emissions resource inputs')
+   extra,errors=search([f'{S.project} {choice[:80]} {criterion}' for choice in choices for criterion in criteria],timeout=16)
+   registered=register_evidence(extra,errors)
+   rr=list({row['id']:row for row in registered+rr}.values())
+  if choices or not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in cited):
    try:
     selected_rows=relevant(rr,[r'commercial|pilot|demonstrat',r'efficien|energy|consumption',r'compar|alternativ|versus',r'equipment|capital|cost',r'capacity|scale'],14)
-    comparison=ask(f'For {S.project}, compare technologies within distinct production stages. Return JSON with a stages array. Each item has a technology-neutral stage name and alternatives; never put a technology in the stage name. each alternative has technology, maturity, scalability, efficiency, cost_basis, resource_needs, limitations and passage_id. Select one numbered excerpt that explicitly identifies that technology. Use unknown for fields the passage does not support. Return up to six options.',selected_rows)
+    comparison=ask(f'For {S.project}, compare technologies within distinct production stages. Return JSON with a stages array. Each item has a technology-neutral stage name and alternatives; never put a technology in the stage name. each alternative has technology, maturity, scalability, efficiency, cost_basis, resource_needs, limitations and passage_id. Select one numbered excerpt that explicitly identifies that technology. Allow clearly labelled qualitative judgments supported by documented process characteristics. Use unknown where neither numeric nor qualitative evidence exists. Return up to six options.',selected_rows)
     comparison=hydrate_passages(comparison,selected_rows)
-    if items(comparison,'stages'):result['stages']=items(comparison,'stages')
+    if items(comparison,'stages'):result['stages']=items(result,'stages')+items(comparison,'stages')
    except RuntimeError:
     pass
   routes=[r for r in items(result,'routes') if isinstance(r.get('name'),str) and r['name'].strip()]
@@ -564,7 +598,8 @@ elif S.step==3:
   remaining=[key for key in missing if key not in seed]
   expected={key:units[key].replace('unit',S.unit) for key in remaining}
   additions=dict(previous.get('recipes',{}))
-  retained=calculate_draft(additions,{**proposed,**seed},S.capacity,number)
+  calculations=dict(previous.get('calculations',{}))
+  retained=resolve_draft({'recipes':additions,'calculations':calculations},{**proposed,**seed})
   pending=[key for key in remaining if key not in retained]
   known={key:round(item['value'],7) for key,item in {**proposed,**seed}.items()}
   selected=S.done.get('engineering',{}).get('selected_route') or {}
@@ -578,40 +613,61 @@ elif S.step==3:
    if not keys:continue
    try:
     excerpts=relevant(S.sources,[COSTS[key] for key in keys if key in COSTS],5) or excerpts
-    payload=ask_screening(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Use a value derived for this project and explain its basis. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For quantity_rate include quantity, rate, quantity_unit and rate_unit. Raw and waste quantity MUST be tonne/{S.unit} of product, rate OMR/tonne of material. Logistics: km × OMR/{S.unit}/km. Labor: FTE × OMR/FTE/year. Never use plant annual throughput as a per-unit material use or as route distance. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts.',excerpts)
+    payload=ask_screening(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Use a value derived for this project and explain its basis. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For quantity_rate include quantity, rate, quantity_unit and rate_unit. Raw and waste quantity MUST be tonne/{S.unit} of product, rate OMR/tonne of material. Logistics: km × OMR/{S.unit}/km. Labor: FTE × OMR/FTE/year. Never use plant annual throughput as a per-unit material use or as route distance. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts. '+EQUATION_INSTRUCTIONS,excerpts)
     additions.update(draft_inputs(payload,keys,expected))
+    if isinstance(payload.get('calculations'),dict):calculations.update({k:v for k,v in payload['calculations'].items() if k in keys})
     if 'price' in keys and 'price' not in seed:
      from research import trade_report_excerpts
      trade_rows=register_evidence(trade_report_excerpts(payload.get('trade_hs')),[])
      offers=export_price_comparisons(S.project,S.unit,trade_rows)
      if len(offers)==1:seed['price']=offers[0]
    except RuntimeError as exc:st.warning(str(exc))
-  first=calculate_draft(additions,{**proposed,**seed},S.capacity,number)
+  first=resolve_draft({'recipes':additions,'calculations':calculations},{**proposed,**seed})
   gaps=[key for key in remaining if key not in first and key not in seed]
   if gaps:
-   retry=[key for key in priority if key in gaps]
-   if len(gaps)<=12:retry.extend(key for key in gaps if key not in retry)
+   retry=gaps
+   from location_screen import search
+   operands={'equipment':'equipment rated capacity unit purchase cost bare package sizing',
+             'water':'water mass balance feed conversion yield water density specific consumption',
+             'raw':'material balance feed yield delivered feedstock unit price',
+             'energy':'installed electric duty operating power annual output specific consumption',
+             'gas':'fuel heat duty gas heating value thermal efficiency annual output',
+             'other':'consumable replacement rate unit cost and operating throughput',
+             'maintenance':'annual maintenance factor bare equipment cost',
+             'working_capital':'cash operating cost inventory duration working capital',
+             'utilization':'actual annual output published nameplate capacity',
+             'hours':'operating hours per year operating availability',
+             'tariff':'industrial electricity delivered per kWh tariff',
+             'price':'product sale price annual sales revenue and same product shipment quantity',
+             'discount':'industry WACC discount rate capital structure',
+             'interest':'industrial debt interest rate and loan tenor'}
+   project, site, route=S.project,S.site,S.route
+   queries=[f'{project} {site} {operands.get(key,key.replace("_"," ")+" benchmark unit and scope")}'
+            for key in retry]
+   records,errors=search(queries,timeout=20)
+   live=register_evidence(records,errors)
    for offset in range(0,len(retry),4):
     subset=retry[offset:offset+4]
     try:
-     focused=relevant(S.sources,[COSTS[key] for key in subset if key in COSTS],8)
-     payload=ask_screening(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in subset} }. Use exact unit, and a short project-specific basis for each key. For installation, construction, infrastructure, engineering and maintenance return method factor and fractional rate against bare equipment. For overhead use factor against labor. For other fields use direct numeric value unless a documented quantity × rate or scaling equation is available. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Convert any annual cost to OMR/{S.unit} before returning per-output amounts. Do not use annual project costs as unit prices. For a variable cost above 100× the modeled selling price, leave it unresolved for review. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }. Quantify the basis for each estimate and distinguish published inputs from assumptions.',focused)
+     focused=relevant(live+list(S.sources),[COSTS[key] for key in subset if key in COSTS],8)
+     payload=ask_screening(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in subset} }. Use exact unit, and a short project-specific basis for each key. For installation, construction, infrastructure, engineering and maintenance return method factor and fractional rate against bare equipment. For overhead use factor against labor. For other fields use direct numeric value unless a documented quantity × rate or scaling equation is available. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Convert any annual cost to OMR/{S.unit} before returning per-output amounts. Do not use annual project costs as unit prices. For a variable cost above 100× the modeled selling price, leave it unresolved for review. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }. Quantify the basis for each estimate and distinguish published inputs from assumptions. '+EQUATION_INSTRUCTIONS,focused)
      additions.update(draft_inputs(payload,subset,expected))
+     if isinstance(payload.get('calculations'),dict):calculations.update({k:v for k,v in payload['calculations'].items() if k in subset})
     except RuntimeError as exc:
      st.warning(str(exc))
      break
-  return {'seed':seed,'recipes':additions,'adopted':False}
+  return {'seed':seed,'recipes':additions,'calculations':calculations,'adopted':False}
 
  if missing and not S.get('manual') and st.button('Build preliminary engineering estimate'):
   with st.spinner('Building a source-informed estimate and a range for each major driver…'):
    S['investment_draft']=build_screening()
-  if not S['investment_draft']['recipes'] and not S['investment_draft']['seed']:
+  if not S['investment_draft']['recipes'] and not S['investment_draft']['seed'] and not S['investment_draft']['calculations']:
    st.warning('No additional inputs could be estimated. Review the missing evidence or retry.')
  draft=S.get('investment_draft',{})
  if draft:
   direct=dict(proposed)
   seeds={key:value for key,value in draft['seed'].items() if key not in direct}
-  estimates=calculate_draft(draft['recipes'],{**direct,**seeds},S.capacity,number)
+  estimates=resolve_draft(draft,{**direct,**seeds})
   preview={**seeds,**estimates}
   if preview:
    st.warning('Confirm the preliminary assumptions. Published proxies and hypothetical inputs retain separate labels in the report.')
@@ -626,10 +682,15 @@ elif S.step==3:
  else:direct=dict(proposed)
 
  if S.get('case') not in cases:
-  with st.expander('Review or override financial inputs',expanded=bool(S.get('manual'))), st.form('manual_financial_basis'):
+  unresolved=[k for k in active_units if k not in proposed]
+  if unresolved:
+   st.subheader('Complete remaining inputs')
+   st.dataframe(pd.DataFrame([{'Parameter':k,'Unit':active_units[k].replace('unit',S.unit)}
+                              for k in unresolved]),hide_index=True)
+  with st.expander('Review or override financial inputs',expanded=bool(S.get('manual') or unresolved)), st.form('manual_financial_basis'):
    st.caption('Enter your values, then select Apply manual inputs before approval. Overrides are recorded as user-provided assumptions.')
    invalid=[];overrides={}
-   for k in active_units:
+   for k in sorted(active_units,key=lambda key:key not in unresolved):
     if k=='capacity':continue
     prior=S.get('manual_inputs',{}).get(k,S.basis.get(k,{}))
     initial=str(prior['value']) if prior.get('status')=='User scenario assumption' else ('N/A' if prior.get('status')=='User scenario assumption — not applicable' else '')
@@ -650,7 +711,7 @@ elif S.step==3:
    st.form_submit_button('Apply manual inputs')
    if draft and draft['adopted']:
     manual={**direct,**seeds,**overrides}
-    proposed={**manual,**calculate_draft(draft['recipes'],manual,S.capacity,number)}
+    proposed={**manual,**resolve_draft(draft,manual)}
    else:proposed.update(overrides)
    if invalid:st.error('Invalid numeric inputs: '+', '.join(invalid))
  else:invalid=[]
@@ -686,13 +747,14 @@ elif S.step==3:
     try:
      rr=research(f'{S.site} published benchmark '+ ' '.join(key.replace('_',' ') for key in group))
      found=extract(group,rr)
-     from estimation import derive
      remaining=[key for key in group if key not in found]
      if remaining:
-      derived=ask(f'For {S.project}, {S.route}, derive { {key:units[key] for key in remaining} } with compatible scopes and units. Map keys to operation, inputs (value, exact quote, source_id) and basis. Allowed operations: direct, percent (base then percentage), product, ratio, sum. Omit unsupported inputs.',rr)
-      for key in remaining:
-       estimate=derive(derived.get(key),rr,units[key])
-       if estimate and number(estimate,key) is not None:found[key]=estimate
+      derived=ask(f'For {S.project}, {S.route}, estimate { {key:units[key].replace("unit",S.unit) for key in remaining} }. '+EQUATION_INSTRUCTIONS,rr)
+      draft=S.get('investment_draft',{'seed':{},'recipes':{},'calculations':{},'adopted':False})
+      equations=derived.get('calculations',{})
+      if isinstance(equations,dict):
+       S['investment_draft']={**draft,'calculations':{**draft.get('calculations',{}),**{k:v for k,v in equations.items() if k in remaining}},'adopted':False}
+       if equations:st.rerun()
      if found:
       S.done.setdefault('additional_cost_evidence',{}).update(found);st.rerun()
      else:st.info('No comparable numerical evidence found for the selected inputs.')

@@ -218,11 +218,11 @@ def assess(project, capacity, unit, sources):
                 names.append(name)
     names = names[:4]
     if not names: return {'sites': [], 'errors': errors + ['No individually named geographic industrial site found; project names were excluded.']}
-    targeted_queries = []
-    for name in names:
-        targeted_queries.extend([f'{name} {project} feedstock supply electricity water capacity',
-            f'{name} Oman industrial land plot rents industrial incentives',
-            f'{name} Oman port road logistics infrastructure environmental permits industrial safety'])
+    terms={'Feedstock':'industrial feedstock suppliers','Energy':'electricity grid connection capacity renewable power',
+           'Water':'industrial water network desalination capacity','Infrastructure':'industrial utility corridors infrastructure',
+           'Logistics':'port road freight connectivity','Land':'industrial plots land leases',
+           'Incentives':'industrial tax customs incentives','Environment and safety':'environmental industrial permits and safety'}
+    targeted_queries = [f'{name} Oman {term}' for term in terms.values() for name in names]
     targeted, errs = search(targeted_queries); errors.extend(errs)
     register(targeted, sources)
     allrows = list({r['id']: r for r in sources if r.get('text')}.values())
