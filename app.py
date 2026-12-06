@@ -231,7 +231,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.7 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.8 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -654,12 +654,13 @@ elif S.step==3:
     subset=retry[offset:offset+4]
     try:
      focused=relevant(live+list(S.sources),[COSTS[key] for key in subset if key in COSTS],8)
-     payload=ask_screening(context+f' Derive the missing inputs { {key:expected[key] for key in subset} } using engineering operands. '
+     request=(context+f' Derive the missing inputs { {key:expected[key] for key in subset} } using engineering operands. '
       'Return an object with exactly one top-level key named calculations; do not return flat numeric guesses. Prefer operands with a numbered passage. '
       'For water or feed, calculate the mass balance with an element-balanced equation or documented yield, then apply separately identified conversion or loss assumptions. '
       'Exclude water, gas and electricity from raw-material cost when those utilities have their own lines. '
       'For a quantity lacking a defensible numerical basis, omit the recipe. '
-      'Use refs only for previously approved compatible quantities. '+EQUATION_INSTRUCTIONS,focused)
+      'Use refs only for previously approved compatible quantities. '+EQUATION_INSTRUCTIONS)
+     payload=ask(request,focused) if focused else ask_screening(request,focused)
      equations=payload.get('calculations',payload)
      if isinstance(equations,dict):calculations.update({k:v for k,v in equations.items() if k in subset})
     except RuntimeError as exc:

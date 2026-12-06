@@ -97,11 +97,22 @@ def draft_inputs(payload, missing, expected):
             if (spec.get('quantity_unit')!=quantity_unit.format(unit=unit_name) or
                     spec.get('rate_unit')!=rate_unit.format(unit=unit_name)):
                 continue
-        if key in FACTORS and spec.get('method') in ('direct', None):
-            driver, _ = FACTORS[key]
-            match = re.search(rf'(?i)\b(0?\.\d+|1(?:\.0+)?)\s*[×*]\s*{driver}\b', _basis(spec))
-            if match:
-                spec = {**spec, 'method':'factor', 'rate':float(match[1])}
+        if spec.get('method') in ('direct', None):
+            if key in FACTORS:
+                driver, _ = FACTORS[key]
+                label = r'(?:bare\s+)?equipment(?:\s+cost)?' if driver == 'equipment' else r'labou?r(?:\s+cost)?'
+                text = _basis(spec)
+                factor = re.search(rf'(?i)\b(0?\.\d+|1(?:\.0+)?)\s*[×*]\s*{label}\b', text)
+                percent = re.search(rf'(?i)\b(\d+(?:\.\d+)?)\s*[\s%]*%\s+of\s+{label}\b', text)
+                if factor or percent:
+                    rate = float(factor[1]) if factor else float(percent[1])/100
+                    spec = {**spec, 'method':'factor', 'rate':rate}
+                else:
+                    continue
+            elif key in {'equipment','raw','water','energy','gas','other','waste','logistics','labor'}:
+                # Exact published observations are handled upstream. These fallback
+                # quantities need a reproducible typed calculation or a user entry.
+                continue
         # Preserve the existing guard against tonne/kg confusion in direct assumptions.
         if expected[key].endswith('/tonne') and re.search(r'(?i)(?:/|\bper\s+)(?:kg|kilograms?)\b', _basis(spec)):
             continue
