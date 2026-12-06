@@ -60,14 +60,6 @@ def test_unit_price_can_only_be_marked_inapplicable_when_demand_is_explicitly_ze
     assert not validate_not_applicable({**adjustment, 'gas': {'value': 0}})
 
 
-def test_official_comparables_match_process_scope_without_becoming_cost_inputs():
-    from assessment_tools import register_benchmarks
-
-    source = Path(__file__).with_name('oman_sources.json')
-    refs = json.loads(source.read_text())
-    pet = register_benchmarks('Polyester fiber manufacturing from recycled PET bottles', refs)
-    assert len(pet)==1 and pet[0]['Value']==919000
-    assert 'Entire published' in pet[0]['Scope']
-    ammonia = register_benchmarks('Oman green ammonia production', refs)
-    assert len(ammonia)==1 and 'phases 2 and 3' in ammonia[0]['Scope']
-    assert not register_benchmarks('PET bottle collection and baling',refs)
+def test_project_specific_benchmarks_are_not_embedded_in_production_register():
+    source=Path(__file__).with_name('oman_sources.json')
+    assert not any('investment_benchmark' in item for item in json.loads(source.read_text()))

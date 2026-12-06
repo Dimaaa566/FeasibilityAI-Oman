@@ -6,7 +6,6 @@ from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, registe
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
 from printable import render_report
-import ammonia_screening as ammonia
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
 from cloud_ai import complete, parse_object
 from cache_store import cached
@@ -14,8 +13,7 @@ st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
 S=st.session_state
 steps=['Project definition','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Sensitivity & risk','Final decision']
 root=Path(__file__).parent
-casefile=root/'data/cases.json' if (root/'data/cases.json').exists() else root/'cases.json'
-cases=json.loads(casefile.read_text()) if casefile.exists() else {}
+cases={}  # Live assessments start with an empty project basis.
 units={'capacity':'units/year','utilization':'fraction','hours':'hours/year','years':'years','equipment':'OMR','installation':'OMR','construction':'OMR','infrastructure':'OMR','working_capital':'OMR','contingency':'fraction','import_share':'fraction','raw':'OMR/unit','logistics':'OMR/unit','other':'OMR/unit','energy':'kWh/unit','tariff':'OMR/kWh','water':'m3/unit','water_price':'OMR/m3','gas':'m3/unit','gas_price':'OMR/m3','labor':'OMR/year','maintenance':'OMR/year','land':'OMR/year','overhead':'OMR/year','price':'OMR/unit','byproduct':'OMR/unit','customs':'fraction','vat':'fraction','vat_recovery':'fraction','tax':'fraction','tax_holiday':'years','debt_share':'fraction','interest':'fraction','loan_years':'years','discount':'fraction'}
 legacy_units=dict(units)
 units.update(engineering='OMR',land_capital='OMR',waste='OMR/unit')
@@ -185,15 +183,27 @@ def verdict(m):
  if n>0 and r>d:return 'ECONOMICALLY FEASIBLE — PRELIMINARY','success'
  if n<0 and r<d:return 'ECONOMICALLY UNFEASIBLE — PRELIMINARY','error'
  return 'MARGINAL / REQUIRES REVIEW','warning'
+def design_findings(m, approved):
+ findings=[]
+ threshold=m.get('Break-even output (units/year)')
+ if threshold is not None and threshold>approved['capacity']:
+  findings.append(f'Break-even is unattainable within the current design capacity. Required output {threshold:,.0f}/year exceeds installed capacity {approved["capacity"]:,.0f}/year.')
+ if threshold is None:
+  findings.append('The contribution margin is nonpositive. There is no finite break-even output under the approved selling price and variable cost.')
+ if m['Unit production cost (OMR/unit)'] > 10*approved['price']:
+  findings.append('Production cost exceeds ten times the selling price. Review annual versus specific costs, currency and material or utility units.')
+ return findings
+
 def show(m):
  label,color=verdict(m);getattr(st,color)(label)
  if m:
   for col,key in zip(st.columns(3),('TCI (OMR)',NPV,'Annual revenue (OMR)')):
    col.metric(key,f"{m[key]:,.0f}")
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
+  for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.5 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.6 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -211,23 +221,18 @@ if S.step and S.get('case') not in cases:
   go(stage)
 
 if S.step==0:
- mode=st.selectbox('Assessment type',['New industrial project']+list(cases))
+ mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=1 if S.get('manual') else 0)
  p=st.text_input('Project name',S.project or (mode if mode in cases else ''))
  u=st.text_input('Product unit',S.unit)
  if S.get('apply_capacity') is not None: S['capacity_input']=S.pop('apply_capacity')
  c=st.number_input('Target annual production capacity',min_value=0.,value=float(S.capacity or 0),key='capacity_input');st.caption('Annual nameplate output in '+u+'/year. Zero means not selected.')
- auto_capacity=st.button('Suggest suitable capacity using AI',disabled=not p.strip() or not u.strip())
- start_assessment=st.button('Start assessment',type='primary',disabled=not p.strip() or not u.strip())
- if auto_capacity or (start_assessment and c==0 and mode not in cases):
+ auto_capacity=st.button('Suggest suitable capacity using AI',disabled=not p.strip() or not u.strip() or mode=='Manual (research off)')
+ start_assessment=st.button('Start assessment',type='primary',disabled=not p.strip() or not u.strip() or (mode=='Manual (research off)' and not c))
+ if auto_capacity or (start_assessment and c==0 and mode!='Manual (research off)'):
   if (p,u)!=(S.project,S.unit):reset_downstream()
   S.project=p;S.unit=u;S.done.pop('capacity_suggestion',None)
 
   def capacity_snapshot():
-   if ammonia.applies(p,u):
-    rr=register_evidence(ammonia.CAPACITY_SOURCES,[])
-    return {'result':{'options':[{'value':100000,'local':True,'quote':rr[0]['text'],
-       'source_ids':[row['id'] for row in rr],
-       'basis':'Recommend 100,000 t/year as a conservative first-phase screening basis. OPAZ documents that scale at Duqm; subsequent announced phases are 400,000 t/year each. The recommendation is a development benchmark and requires approval, utility and market checks.'}]},'sources':list(S.sources)}
    rr=research('commercial plant annual production capacity '+u)
    try:
     result=ask(f'For {p}, extract up to three published yearly nameplate capacities in {u}/year. Return options with value, verbatim quote, source_ids and basis. Prioritize the same product in Oman. Omit unrelated quantities.',rr)
@@ -235,17 +240,18 @@ if S.step==0:
     result={}
    valid=[x for x in items(result,'options') if number(x,'capacity') and evidence(x) and numeric_quote(number(x,'capacity'),str(x.get('quote','')))]
    if u.strip().casefold() in {'t','tonne','tonnes','metric tonnes'}:
-    valid=[x for x in valid if mass_capacity(x['quote'])==number(x,'capacity')]
+    product=next((w for w in reversed(re.findall(r'[a-z]{3,}',p.casefold())) if w not in {'green','renewable','production','plant','oman','manufacturing','manufacture','project'}),None)
+    valid=[x for x in valid if mass_capacity(x['quote'],product)==number(x,'capacity')]
    fallback=capacity_from_excerpt(p,u,rr)
    if fallback:
     valid.append(fallback)
    for item in valid:
     item['local']=any(local_capacity_source(row) for row in evidence(item))
    valid.sort(key=lambda item:not item['local'])
-   if not valid:raise RuntimeError('No supported capacity benchmark; retry live research.')
+   if not valid:raise RuntimeError('No supported production benchmark was found in the retrieved excerpts. Retry research or enter a preliminary design capacity.')
    return {'result':{'options':valid[:1]},'sources':list(S.sources)}
   try:
-   saved=cached('capacity_snapshot_v565',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
+   saved=cached('capacity_snapshot_v566',[p.strip().casefold(),u.strip().casefold()],capacity_snapshot);S.sources=saved['sources'];S.done['capacity_suggestion']=saved['result']
   except Exception as e:st.error(str(e))
  options=[];local_benchmark=False
  for item in (S.done.get('capacity_suggestion',{}).get('options',[]) if (p,u)==(S.project,S.unit) else []):
@@ -269,6 +275,10 @@ if S.step==0:
    reset_downstream();S.sources=saved_sources
   candidate=S.get('capacity_candidate',{})
   S.capacity_links=candidate['links'] if (candidate.get('project'),candidate.get('unit'),candidate.get('value'))==(p,u,selected_capacity) else []
+  if S.get('identity')!=(p.strip().casefold(),u.strip().casefold()):
+   S['manual_inputs']={}
+  S['identity']=(p.strip().casefold(),u.strip().casefold())
+  S['manual']=mode=='Manual (research off)'
   S.project=p;S.unit=u;S.capacity=selected_capacity;S.case=mode
   go(3 if mode in cases else 1)
 elif S.step==1:
@@ -277,21 +287,21 @@ elif S.step==1:
  def locations():
   with st.spinner('Discovering individual sites and checking project-specific resources…'):
    start=time.monotonic()
-   result=ammonia.locations() if ammonia.applies(S.project,S.unit) else assess(S.project,S.capacity,S.unit,S.sources)
+   result=assess(S.project,S.capacity,S.unit,S.sources)
    result['seconds']=round(time.monotonic()-start,1)
    S['location_diagnostics']=result.get('errors',[])
    if not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
    return result
- if st.button('Retry location research'):
+ if not S.get('manual') and st.button('Retry location research'):
   S.done.pop('locations_v55',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
  if S.get('location_retry'):
   S.pop('location_retry',None)
   try:S.done['locations_v55']=locations()
   except Exception as e:st.error(str(e))
  result=S.done.get('locations_v55')
- if result is None and not S.get('location_attempted'):
+ if result is None and not S.get('location_attempted') and not S.get('manual'):
   S['location_attempted']=True;result=run_once('locations_v55',locations)
- result=result or {};sites=result.get('sites',[]);S.done['locations']={'sites':sites}
+ result=result or {};sites=result.get('sites',[]);S.done.setdefault('locations',{})['sites']=sites
  if sites:
   st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
   if result.get('provisional'):
@@ -303,11 +313,20 @@ elif S.step==1:
   for x in sites:
    with st.expander(x['name']+' — evidence and limitations'):
     st.caption('Candidate discovery sources — not proof of suitability');links(refs({'source_ids':x.get('candidate_sources',[])}))
+    with st.form('user-site-scores-'+x['name']):
+     scores={k:st.number_input(k+' score',min_value=0.,max_value=10.,value=None,key='score-'+x['name']+k) for k in WEIGHTS}
+     if st.form_submit_button('Save user scores'):
+      S.setdefault('user_site_scores',{})[x['name']]={k:v for k,v in scores.items() if v is not None}
+    edited=S.get('user_site_scores',{}).get(x['name'],{})
+    if edited:
+     weight=sum(WEIGHTS[key] for key in edited)
+     st.caption(f'User scores: weighted average {sum(edited[k]*WEIGHTS[k] for k in edited)/weight:.2f}/10 across {weight}% of criteria. Published evidence ratings remain separate.')
+    x['user_scores']=edited
     if result.get('provisional') and st.button('Research site resources and permits',key='refresh-'+x['name']):
      from location_screen import search, register
      topics=('renewables electrical grid industrial connection','water desalination industrial water availability',
              'industrial plots permits safety ammonia export berths')
-     records,errors=search([f'{x["name"]} green ammonia {topic}' for topic in topics],timeout=15)
+     records,errors=search([f'{x["name"]} {S.project} {topic}' for topic in topics],timeout=15)
      found=register(records,S.sources)
      S.done.setdefault('site_research',{})[x['name']]=[r['id'] for r in found[:12]]
      S['location_diagnostics']=errors
@@ -322,6 +341,10 @@ elif S.step==1:
   if winner and all(winner['lower']>x['upper'] for x in sites if x is not winner):st.success('Preliminary recommended location: '+winner['name'])
   elif result.get('provisional'):
    st.info('Provisional recommendation: '+result['provisional']+'. '+result['reason'])
+  elif sites[0]['coverage']>=20 and sites[0]['lower']>0 and not any(v['status']=='unsuitable' for v in sites[0]['criteria'].values()):
+   result['provisional']=sites[0]['name']
+   result['reason']='Strongest conservative evidence score among the current candidates. Overlapping intervals prevent a firm ranking; verify actual resource capacity and permits.'
+   st.info('Provisional recommendation: '+result['provisional']+'. '+result['reason'])
   else:st.warning('No defensible unique winner yet. Evidence gaps or overlapping score ranges prevent a firm recommendation.')
   options=[x['name'] for x in sites if not any(v['status']=='unsuitable' for v in x['criteria'].values())]
   site=st.radio('Select individual location for preliminary assessment',options,index=options.index(S.site) if S.site in options else (options.index(result['provisional']) if result.get('provisional') in options else None)) if options else None
@@ -330,24 +353,20 @@ elif S.step==1:
    if S.site!=site:
     for k in ['engineering','engineering_v55','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
     S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
+   S.done['locations']['approved']={'name':site,'basis':'User approved researched candidate'}
    S.site=site;S.location_supported=bool(winner and site==winner['name'] and all(winner['lower']>x['upper'] for x in sites if x is not winner));go(2)
   if result.get('errors'):
    with st.expander('Location research coverage'):
     for err in result['errors']:st.caption(err)
  else:st.warning('No supported individual location assessment yet. Retry research.')
- with st.expander('Enter a provisional location'):
+ with st.expander('Enter a provisional location',expanded=bool(S.get('manual'))):
   manual_site=st.text_input('Provisional industrial location')
   if st.button('Use provisional location',disabled=not manual_site.strip()):
    for key in ('engineering','engineering_v55','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
-   S.site=manual_site.strip();S.location_supported=False;go(2)
+   S.site=manual_site.strip();S.location_supported=False;S.done['locations']['approved']={'name':S.site,'basis':'User-provided location'};go(2)
 elif S.step==2:
  def engineering():
-  if ammonia.applies(S.project,S.unit):
-   ref=register_evidence([{'title':'IRENA Renewable Ammonia — technology benchmark',
-       'url':ammonia.IRENA,'kind':'Published engineering synthesis',
-       'text':'IRENA compares alkaline, PEM and solid oxide electrolysis for renewable ammonia and describes commercial ammonia synthesis and nitrogen supply.'}],[])[0]
-   return ammonia.engineering(ref)
   rr=research('greenfield commercial manufacturing process technology alternatives equipment efficiency technical review')
   rr=sorted(rr,key=lambda r: (not bool(re.search(r'process|equipment|manufactur|processing|conversion',r['text'],re.I)), r['id']))
   if not rr:raise RuntimeError('No engineering sources retrieved. Check search diagnostics and retry.')
@@ -359,7 +378,7 @@ elif S.step==2:
   routes=[r for r in items(result,'routes') if isinstance(r.get('name'),str) and r['name'].strip()]
   if not routes:routes=fallback_process_options(S.project,rr)
   return {'routes':routes,'stages':items(result,'stages'),'risks':items(result,'risks')}
- if not S.get('engineering_attempted'):
+ if not S.get('engineering_attempted') and not S.get('manual'):
   S.engineering_attempted=True;S.pop('engineering_v55_error',None)
   run_once('engineering_v55',engineering)
  if S.get('engineering_v55_error'):st.error(S['engineering_v55_error'])
@@ -367,10 +386,7 @@ elif S.step==2:
  from technology import normalize_comparisons
  comparisons=normalize_comparisons(result,[row['id'] for row in S.sources])
  comparisons=[row for row in comparisons if evidence({'quote':row['Quote'],'source_ids':row['Source IDs']})]
- if result.get('screening_matrix'):
-  st.dataframe(pd.DataFrame(result['screening_matrix']).drop(columns='reference').rename(columns=str.capitalize),hide_index=True)
-  st.markdown(f'[Published technology basis]({ammonia.IRENA})')
- elif comparisons:
+ if comparisons:
   st.dataframe(pd.DataFrame(comparisons),hide_index=True)
  else:
   st.info('No technology comparison with a matching source excerpt is available.')
@@ -409,14 +425,16 @@ elif S.step==2:
     S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
    S.route=r['name'];S.route_supported=bool(evidence(r) and set(str(x).casefold() for x in (r.get('technology_choices') if isinstance(r.get('technology_choices'),list) else []) if x) & {str(x['Technology']).casefold() for x in comparisons});S.done['engineering']={**result,'selected_route':r};go(3)
  else:st.warning('No documented route found.');
- if st.button('Retry engineering research'):
+ if not S.get('manual') and st.button('Retry engineering research'):
   S.done.pop('engineering_v55',None);S.pop('engineering_attempted',None);st.rerun()
- with st.expander('Enter a provisional route'):
+ with st.expander('Enter a provisional route',expanded=bool(S.get('manual'))):
   manual_route=st.text_input('Provisional process route')
+  manual_blocks=st.text_area('Process stages, one per line')
+  manual_equipment=st.text_area('Equipment, one item per line')
   if st.button('Use provisional route',disabled=not manual_route.strip()):
    for key in ('investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
-   S.route=manual_route.strip();S.route_supported=False;S.done['engineering']=result;go(3)
+   S.route=manual_route.strip();S.route_supported=False;S.done['engineering']={**result,'selected_route':{'name':S.route,'basis':'User-provided process route','process_blocks':manual_blocks.splitlines(),'equipment':manual_equipment.splitlines()}};go(3)
 elif S.step==3:
  def investment():
 
@@ -430,14 +448,13 @@ elif S.step==3:
     out[key]={'value':value,'status':'Official reference rate — confirm applicability',
               'basis':reference['condition'],'links':[reference['url']]}
   selected=S.done.get('engineering',{}).get('selected_route',{})
-  if selected.get('diagram_edges') and ammonia.applies(S.project,S.unit):
-   return out
   for item in items(selected,'resource_requirements'):
    key=item.get('key')
    if key not in ('energy','water','gas'):continue
    observation=normalize_observation(item,units[key].replace('/unit','/'+S.unit),evidence(item))
    if observation and number(observation,key) is not None:
     out[key]={**observation,'basis':f"Selected route intensity. {observation['basis']}"}
+  if S.get('manual'):return out
   topics=[
    'equipment installed capital investment breakdown construction installation engineering working capital',
    f'{S.site} operating costs electricity tariff feedstock labor water natural gas transport',
@@ -506,9 +523,6 @@ elif S.step==3:
       'basis':f"{voltage} assumed. {electricity['condition']}",'links':[electricity['url']]}
     st.rerun()
  def build_screening():
-  if ammonia.applies(S.project,S.unit) and S.done.get('engineering',{}).get('selected_route',{}).get('diagram_edges'):
-   return {'seed':{k:v for k,v in ammonia.costs(S.capacity,references).items() if k in missing},
-           'recipes':{},'adopted':False}
   # Benchmarks are conditional proposals until the user adopts the screening basis.
   previous=S.get('investment_draft',{})
   seed=dict(previous.get('seed',{}))
@@ -519,12 +533,6 @@ elif S.step==3:
    seed['interest']={'value':lending['lending_benchmark']['rate'],
                     'status':'Engineering estimate — market lending proxy',
                     'basis':lending['condition'],'links':[lending['url']]}
-  if 'tariff' in missing and electricity:
-   rates=electricity['electricity_flat_tariff']
-   seed['tariff']={'value':rates['11 kV'],'status':'Engineering estimate — tariff with hypothetical voltage',
-                  'basis':'11 kV assumed for screening. '+electricity['condition'],'links':[electricity['url']],
-                  'low':min(rates.values()),'high':max(rates.values()),
-                  'range_basis':'Spread across connection voltages in the published flat schedule.'}
   if 'byproduct' in missing:
    seed['byproduct']={'value':0.0,'status':'Hypothetical screening assumption — unconfirmed revenue excluded',
                      'basis':'No revenue credited until a saleable by-product, quantity and offtake terms are supported. Disposal or handling costs still require a separate estimate.',
@@ -550,7 +558,7 @@ elif S.step==3:
   for keys in groups:
    if not keys:continue
    try:
-    payload=ask_screening(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Example: {{"labor": {{"unit":"OMR/year","value":120000,"method":"direct","basis":"Illustrative only."}}}}. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For quantity_rate include quantity, rate, quantity_unit and rate_unit. Raw and waste quantity MUST be tonne/{S.unit} of product, rate OMR/tonne of material. Logistics: km × OMR/{S.unit}/km. Labor: FTE × OMR/FTE/year. Never use plant annual throughput as a per-unit material use or as route distance. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts.',excerpts)
+    payload=ask_screening(context+f' Propose hypothetical screening assumptions for { {k:expected[k] for k in keys} }. Return a JSON object with the requested parameter names as top-level keys. Use a value derived for this project and explain its basis. Each key needs exact unit, short specific basis and method. Direct: value and optional numeric low/high. For bare equipment prefer scaled_package: reference_cost in OMR excluding installation, reference_capacity in project units/year within 0.5–2× design, and exponent; explain equipment and that any unquoted basis is hypothetical. For installation, construction, infrastructure, engineering, maintenance use factor: positive rate times bare equipment; use factor for overhead times labor. Keep scopes disjoint. For quantity_rate include quantity, rate, quantity_unit and rate_unit. Raw and waste quantity MUST be tonne/{S.unit} of product, rate OMR/tonne of material. Logistics: km × OMR/{S.unit}/km. Labor: FTE × OMR/FTE/year. Never use plant annual throughput as a per-unit material use or as route distance. Otherwise use direct. Zero only where justified with not_applicable true (for example no by-product revenues when no saleable by-product is planned). Do not omit required keys unless truly unavailable. Use positive fractional rates, integer years, loan shorter than asset life. For price include the proxy market and stated currency and product basis. Also include optional trade_hs as at most two six-digit HS candidate codes for the finished product for separate public validation. Keep rationale concise and distinguish modeled assumptions from published facts.',excerpts)
     additions.update(draft_inputs(payload,keys,expected))
     if 'price' in keys and 'price' not in seed:
      from research import trade_report_excerpts
@@ -571,7 +579,7 @@ elif S.step==3:
      break
   return {'seed':seed,'recipes':additions,'adopted':False}
 
- if missing and st.button('Build preliminary engineering estimate'):
+ if missing and not S.get('manual') and st.button('Build preliminary engineering estimate'):
   with st.spinner('Building a source-informed estimate and a range for each major driver…'):
    S['investment_draft']=build_screening()
   if not S['investment_draft']['recipes'] and not S['investment_draft']['seed']:
@@ -593,12 +601,12 @@ elif S.step==3:
  else:direct=dict(proposed)
 
  if S.get('case') not in cases:
-  with st.expander('Review or override financial inputs'):
+  with st.expander('Review or override financial inputs',expanded=bool(S.get('manual'))):
    st.caption('Enter explicit scenario assumptions for unknowns or adjust a researched value. Overrides are recorded as unverified.')
    invalid=[];overrides={}
    for k in active_units:
     if k=='capacity':continue
-    prior=S.basis.get(k,{})
+    prior=S.get('manual_inputs',{}).get(k,S.basis.get(k,{}))
     initial=str(prior['value']) if prior.get('status')=='User scenario assumption' else ('N/A' if prior.get('status')=='User scenario assumption — not applicable' else '')
     current=proposed.get(k,{}).get('value')
     hint=str(current) if current is not None else 'Unknown'
@@ -645,7 +653,7 @@ elif S.step==3:
        'basis':f'{cost} × {fx} × {index_ratio} × ({S.capacity}/{ref})^{exponent}. {details}','links':[source,SCALING_METHOD]}}
       st.rerun()
      except (ValueError,OverflowError) as exc:st.error(str(exc))
- if missing and S.get('case') not in cases:
+ if missing and not S.get('manual') and S.get('case') not in cases:
   with st.expander('Targeted research for missing inputs'):
    group=st.multiselect('Inputs to research',missing,default=missing[:3],max_selections=6)
    if st.button('Search selected inputs',disabled=not group):
@@ -663,6 +671,11 @@ elif S.step==3:
       S.done.setdefault('additional_cost_evidence',{}).update(found);st.rerun()
      else:st.info('No comparable numerical evidence found for the selected inputs.')
     except Exception as exc:st.warning(str(exc))
+ with st.expander('Optional depreciation assumption'):
+  depreciation=st.number_input('Straight-line depreciation life (years)',min_value=1,max_value=100,
+       value=int(S.basis['depreciation_years']['value']) if 'depreciation_years' in S.basis else None)
+  if depreciation is not None:
+   proposed['depreciation_years']={'value':depreciation,'status':'User scenario assumption','basis':'User-approved straight-line depreciation life. Verify jurisdiction-specific tax treatment.','links':[]}
  if not missing and not invalid and not applicability_errors and S.get('case') not in cases:
   proposed={key:{**row,**(screening_range(key,row['value']) if key in STRESS_INPUTS and 'low' not in row else {})}
             for key,row in proposed.items()}
@@ -678,6 +691,7 @@ elif S.step==3:
   try:
    approved=cached('stage',['approved_investment',S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,proposed],lambda:proposed)
    candidate={k:v['value'] for k,v in approved.items()};calculate(candidate);S.a=candidate;S.basis=approved
+   S['manual_inputs']={k:v for k,v in approved.items() if str(v.get('status','')).startswith('User scenario')}
    for key in ('recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    go(4)
   except Exception as e:st.error(str(e))
@@ -756,7 +770,7 @@ else:
   st.subheader(r['site'])
   if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
   else:st.caption('Missing: '+', '.join(r.get('missing',[])))
- report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)

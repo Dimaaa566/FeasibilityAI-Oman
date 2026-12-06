@@ -29,44 +29,6 @@
     "condition": "Verify customer category, tariff year and connection charges."
   },
   {
-    "topic": "PET bottles to polyester fibre opportunity",
-    "url": "https://www.investoman.om/investment/opportunity/report/507/download",
-    "condition": "MoCIIP opportunity OPP/00501 at Suhar Industrial City. Published whole-project total. Cost-year breakdown is unavailable.",
-    "investment_benchmark": {
-      "aliases": [
-        [
-          "pet",
-          "polyester"
-        ],
-        [
-          "polyethylene terephthalate",
-          "polyester"
-        ]
-      ],
-      "value": 919000,
-      "currency": "OMR",
-      "scope": "Entire published PET-to-polyester fibre opportunity in Suhar. No equipment or operating-cost breakdown is reported."
-    }
-  },
-  {
-    "topic": "Duqm ACME downstream investment announcement",
-    "url": "https://www.fm.gov.om/en/47729/",
-    "condition": "Oman Foreign Ministry announcement, 10 June 2026. Total covers two downstream phases.",
-    "investment_benchmark": {
-      "aliases": [
-        [
-          "green ammonia"
-        ],
-        [
-          "renewable ammonia"
-        ]
-      ],
-      "value": 1600000000,
-      "currency": "OMR",
-      "scope": "ACME green hydrogen and ammonia downstream phases 2 and 3 together. Each phase is reported at 400,000 tonnes/year of green ammonia. The total covers both phases and products."
-    }
-  },
-  {
     "topic": "Industrial electricity cost-reflective tariff methodology",
     "url": "https://www.apsr.om/downloadsdocs/CRT_Customer_Guide%28ENG%29.pdf",
     "condition": "APSR guide. Identify the correct billing period, customer category, connection level and load profile. Include bulk energy, applicable transmission and distribution charges, and account charges when estimating the effective rate."

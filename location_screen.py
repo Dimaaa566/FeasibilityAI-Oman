@@ -187,7 +187,8 @@ def assess(project, capacity, unit, sources):
     targeted_queries = []
     for name in names:
         targeted_queries.extend([f'{name} {project} feedstock supply electricity water capacity',
-            f'{name} Oman industrial land port logistics incentives environmental permits'])
+            f'{name} Oman industrial land plot rents industrial incentives',
+            f'{name} Oman port road logistics infrastructure environmental permits industrial safety'])
     targeted, errs = search(targeted_queries); errors.extend(errs)
     register(targeted, sources)
     allrows = list({r['id']: r for r in sources if r.get('text')}.values())

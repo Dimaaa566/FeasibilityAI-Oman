@@ -71,7 +71,7 @@ class OfficialPage(HTMLParser):
         self.parts=[]
 
 
-OFFICIAL_HOSTS={'madayn.om','opaz.gov.om','investoman.om','fm.gov.om','apsr.om','cbo.gov.om','data.gov.om'}
+OFFICIAL_HOSTS={'madayn.om','opaz.gov.om','investoman.om','fm.gov.om','apsr.om','cbo.gov.om','data.gov.om','hydrom.om','mem.gov.om'}
 
 
 def official_url(url):
@@ -148,9 +148,11 @@ def _queries(project, extra):
                 f'{project} Oman exports quantity value site:wits.worldbank.org',
                 f'{project} Oman trade statistics EU GCC product price per tonne']
     if extra.lower().startswith('commercial plant annual production capacity'):
-        return [f'{project} Oman plant capacity {extra.split()[-1]} per year site:opaz.gov.om OR site:investoman.om OR site:fm.gov.om',
-                f'{project} commercial plant production capacity tonnes per year',
-                f'{project} announced plant annual production capacity']
+        product=' '.join(re.findall(r'[\w-]+',project)[:8])
+        return [f'{product} Oman tonnes per year production capacity',
+                f'{product} Oman annual capacity site:opaz.gov.om',
+                f'{product} Oman tonnes annually site:fm.gov.om',
+                f'{product} tonnes per year announced industrial facility']
     return [q, f'{project} Oman {extra} site:investoman.om OR site:opaz.gov.om OR site:madayn.om', f'{project} {extra} techno-economic assessment']
 
 def _collect(project, extra='', deep=False):

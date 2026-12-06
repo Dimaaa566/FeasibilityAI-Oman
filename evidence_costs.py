@@ -145,9 +145,17 @@ def scoped_ratio(key, spec, product_unit, normalize_item):
 
 
 
-def mass_capacity(quote):
+def mass_capacity(quote, product=None):
     """Accept a mass figure only when the same clause makes it annual output."""
     for clause in re.split(r'[;.]\s+|,\s+(?=(?:about|and|while)\b)', quote, flags=re.I):
+        if product and re.search(r'\b(?:produce|production|capacity|output)\b',clause,re.I):
+            matches=re.findall(rf'(?<![\d,.])({NUMBER})\s*(?:metric\s+)?(?:tonnes?|tons?)\s+of\s+(.+?)(?=\s+and\s+{NUMBER}|[;.]|$)',clause,re.I)
+            local=[float(amount.replace(',','')) for amount,tail in matches
+                   if re.search(r'\b'+re.escape(product)+r's?\b',tail,re.I)]
+            if len(local)==1 and re.search(r'\b(?:annual(?:ly)?|per annum|per year|each year)\b',clause,re.I):
+                return local[0]
+            if matches:
+                continue
         abbreviated=re.search(
             rf'\b(?:capacity|output|production)\b[^.;0-9]{{0,28}}({NUMBER})\s*([km])t\s*(?:pa|/y(?:r|ear)?|per\s+annum)\b',
             clause,re.I)
@@ -188,7 +196,7 @@ def capacity_from_excerpt(project, target_unit, records):
         if coverage<min(2,len(keywords)):
             continue
         for sentence in re.split(r'(?<=[.!?])\s+',row['text']):
-            value=mass_capacity(sentence)
+            value=mass_capacity(sentence, next((w for w in reversed(re.findall(r'[a-z]{3,}', project.casefold())) if w in keywords and w not in {'green','renewable'}),None))
             if value is None:
                 continue
             local=local_capacity_source(row)
