@@ -10,6 +10,9 @@ ALIASES = {
     'kg': r'(?:kilograms?|kg)',
     'kWh': r'kwh',
     'MWh': r'mwh',
+    'MJ': r'mj',
+    'GJ': r'gj',
+    'L': r'(?:lit(?:er|re)s?|l)',
     'm3': r'(?:m[³3]|cubic\s+met(?:er|re)s?)',
     'year': r'(?:years?|yr|annum)',
     'FTE': r'(?:ftes?|full[- ]time equivalents?)',
@@ -22,7 +25,7 @@ MONEY = {'USD': r'(?:USD|US\s*dollars?)', 'OMR': r'(?:OMR|RO|Omani\s+rials?)', '
 
 def canonical(unit):
     compact=str(unit).strip().replace('³','3').replace(' ','').casefold()
-    aliases={'tonnes':'tonne','metrictonnes':'tonne','metrictonne':'tonne','yr':'year'}
+    aliases={'tonnes':'tonne','metrictonnes':'tonne','metrictonne':'tonne','yr':'year','litre':'l','litres':'l','liter':'l','liters':'l'}
     return '/'.join(aliases.get(part,part) for part in compact.split('/'))
 
 
@@ -65,11 +68,12 @@ def normalize(value, source_unit, target_unit):
     s,d=src.split('/'),dst.split('/')
     if len(s)!=len(d):raise ValueError('Incompatible units')
     money={'baisa':.001,'omr':1.,'usd':1/USD_PER_OMR}
-    energy={'kwh':1.,'mwh':1000.}
+    energy={'kwh':1.,'mwh':1000.,'mj':1/3.6,'gj':1000/3.6}
+    volume={'l':.001,'m3':1.}
     mass={'kg':.001,'tonne':1.,'t':1.,'metrictonne':1.}
     def ratio(first,second):
         if first==second:return 1.
-        for group in (money,energy,mass):
+        for group in (money,energy,mass,volume):
             if first in group and second in group:return group[first]/group[second]
         raise ValueError('Incompatible units')
     return value*ratio(s[0],d[0])/math.prod(ratio(a,b) for a,b in zip(s[1:],d[1:]))

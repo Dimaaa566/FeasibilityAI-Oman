@@ -116,3 +116,27 @@ def test_mixed_periods_and_storage_are_not_annual_output():
     assert mass_capacity('Annual storage capacity is 18,000 tonnes.') is None
     assert mass_capacity('Annual production capacity is 30,000 MT.') == 30000
     assert mass_capacity('Factory capacity of 30,000 tonnes per annum.') == 30000
+
+
+def test_water_litres_per_kg_normalizes_to_cubic_metres_per_tonne():
+    from evidence_costs import normalize, quote_number
+
+    assert quote_number('Process water demand was 2 litres per kg of product.', 2, 'L/kg')
+    assert normalize(2, 'L/kg', 'm3/tonne') == 2
+
+
+def test_ranked_extraction_coverage_and_source_text():
+    from evidence_selection import hydrate_passages, relevant
+
+    rows = [
+        {'id': 'E1', 'text': 'The port has 3 berths.'},
+        {'id': 'E2', 'text': 'The port has 4 terminals.'},
+        {'id': 'E3', 'text': 'Water supply was announced.'},
+    ]
+    chosen = relevant(rows, ['port', 'water'], 2)
+    assert [item['id'] for item in chosen] == ['E1', 'E3']
+    result = hydrate_passages({'water': {'passage_id': 'E3'}, 'unknown': {'passage_id': 'E2'}}, chosen)
+    assert result == {
+        'water': {'quote': 'Water supply was announced.', 'source_ids': ['E3']},
+        'unknown': {},
+    }

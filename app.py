@@ -6,6 +6,7 @@ from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, registe
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
 from printable import render_report
+from evidence_selection import COSTS, relevant, hydrate_passages
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
 from cloud_ai import complete, parse_object
 from cache_store import cached
@@ -104,7 +105,8 @@ def extract(keys,records=None,benchmark_sink=None):
  recipe_prompt=''
  if recipe_keys:
   recipe_prompt=f' Optionally return cost_recipes for {sorted(recipe_keys)} with same_scope true, quantity, rate (each using the observation schema), and basis. Use bare equipment OMR times a published non-overlapping cost percentage for installation, civil, offsites, engineering or annual maintenance. For labor use FTE times OMR/FTE/year, feed or waste tonne per product {S.unit} times OMR/tonne, logistics km times OMR/{S.unit}/km. Require published quantities and rates within comparable scope. Omit ambiguous values.'
- result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Allowed compatible conversions: OMR, USD or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt+recipe_prompt,records)
+ result=ask(f'Project {S.project}, nameplate {S.capacity} {S.unit}/year, site {S.site}, route {S.route}. Targets {targets}. For each supported key return value in original unit, unit, exact quote, source_ids and basis stating product, scope, site and period. Instead of typing a quote, use passage_id to select the supplied excerpt containing the value and unit. Allowed compatible conversions: OMR, USD or baisa, kg or tonne, kWh or MWh, percentages. No assumed values. For tariff use an all-in applicable energy rate only; exclude distribution-only or bulk-only components. For financing distinguish WACC from debt interest. Exclude differing products, total project costs from equipment costs, and ambiguous zero. Omit missing fields.'+benchmark_prompt+paired_prompt+recipe_prompt,records)
+ result=hydrate_passages(result,records)
  if benchmark_sink is not None:
   for item in items(result,'published_benchmarks'):
    value=item.get('value')
@@ -203,7 +205,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.9 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.0 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -293,14 +295,14 @@ elif S.step==1:
    if not result.get('sites'):raise RuntimeError('No individual candidate sites found; see diagnostics.')
    return result
  if not S.get('manual') and st.button('Retry location research'):
-  S.done.pop('locations_v55',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
+  S.done.pop('locations_v570',None);S['location_retry']=True;S['location_attempted']=True;st.rerun()
  if S.get('location_retry'):
   S.pop('location_retry',None)
-  try:S.done['locations_v55']=locations()
+  try:S.done['locations_v570']=locations()
   except Exception as e:st.error(str(e))
- result=S.done.get('locations_v55')
+ result=S.done.get('locations_v570')
  if result is None and not S.get('location_attempted') and not S.get('manual'):
-  S['location_attempted']=True;result=run_once('locations_v55',locations)
+  S['location_attempted']=True;result=run_once('locations_v570',locations)
  result=result or {};sites=result.get('sites',[]);S.done.setdefault('locations',{})['sites']=sites
  if sites:
   st.caption(f"Research and assessment: {result.get('seconds','unknown')} seconds (original run). Scores are preliminary rubric values, not measured engineering performance.")
@@ -351,7 +353,7 @@ elif S.step==1:
   confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.')
   if st.button('Approve location & continue',type='primary',disabled=not site or not confirmed):
    if S.site!=site:
-    for k in ['engineering','engineering_v55','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
+    for k in ['engineering','engineering_v55','engineering_v570','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
     S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.done['locations']['approved']={'name':site,'basis':'User approved researched candidate'}
    S.site=site;S.location_supported=bool(winner and site==winner['name'] and all(winner['lower']>x['upper'] for x in sites if x is not winner));go(2)
@@ -362,7 +364,7 @@ elif S.step==1:
  with st.expander('Enter a provisional location',expanded=bool(S.get('manual'))), st.form('provisional_location'):
   manual_site=st.text_input('Provisional industrial location')
   if st.form_submit_button('Use provisional location') and manual_site.strip():
-   for key in ('engineering','engineering_v55','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   for key in ('engineering','engineering_v55','engineering_v570','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    S.site=manual_site.strip();S.location_supported=False;S.done['locations']['approved']={'name':S.site,'basis':'User-provided location'};go(2)
 elif S.step==2:
@@ -379,7 +381,9 @@ elif S.step==2:
   cited=normalize_comparisons(result,[row['id'] for row in rr])
   if not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in cited):
    try:
-    comparison=ask(f'For {S.project}, compare technologies within distinct production stages. Use only the supplied excerpts. Return JSON with a stages array. Each item has stage and alternatives; each alternative has technology, maturity, scalability, efficiency, cost_basis, resource_needs, limitations, exact quote and source_ids. Attach a short exact verbatim passage to each available option. Omit unknown claims. Return up to six options.',rr[:10])
+    selected_rows=relevant(rr,[r'commercial|pilot|demonstrat',r'efficien|energy|consumption',r'compar|alternativ|versus',r'equipment|capital|cost',r'capacity|scale'],14)
+    comparison=ask(f'For {S.project}, compare technologies within distinct production stages. Return JSON with a stages array. Each item has stage and alternatives; each alternative has technology, maturity, scalability, efficiency, cost_basis, resource_needs, limitations and passage_id. Select one numbered excerpt that explicitly identifies that technology. Use unknown for fields the passage does not support. Return up to six options.',selected_rows)
+    comparison=hydrate_passages(comparison,selected_rows)
     if items(comparison,'stages'):result['stages']=items(comparison,'stages')
    except RuntimeError:
     pass
@@ -388,9 +392,9 @@ elif S.step==2:
   return {'routes':routes,'stages':items(result,'stages'),'risks':items(result,'risks')}
  if not S.get('engineering_attempted') and not S.get('manual'):
   S.engineering_attempted=True;S.pop('engineering_v55_error',None)
-  run_once('engineering_v55',engineering)
+  run_once('engineering_v570',engineering)
  if S.get('engineering_v55_error'):st.error(S['engineering_v55_error'])
- result=S.done.get('engineering_v55',{});routes=[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')]
+ result=S.done.get('engineering_v570',{});routes=[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')]
  from technology import normalize_comparisons
  comparisons=normalize_comparisons(result,[row['id'] for row in S.sources])
  comparisons=[row for row in comparisons if evidence({'quote':row['Quote'],'source_ids':row['Source IDs']})]
@@ -434,7 +438,7 @@ elif S.step==2:
    S.route=r['name'];S.route_supported=bool(evidence(r) and set(str(x).casefold() for x in (r.get('technology_choices') if isinstance(r.get('technology_choices'),list) else []) if x) & {str(x['Technology']).casefold() for x in comparisons});S.done['engineering']={**result,'selected_route':r};go(3)
  else:st.warning('No documented route found.');
  if not S.get('manual') and st.button('Retry engineering research'):
-  S.done.pop('engineering_v55',None);S.pop('engineering_attempted',None);st.rerun()
+  S.done.pop('engineering_v570',None);S.pop('engineering_attempted',None);st.rerun()
  with st.expander('Enter a provisional route',expanded=bool(S.get('manual'))), st.form('provisional_route'):
   manual_route=st.text_input('Provisional process route')
   manual_blocks=st.text_area('Process stages, one per line')
@@ -474,11 +478,17 @@ elif S.step==3:
    project=S.project
    with ThreadPoolExecutor(max_workers=4) as pool:
     snapshots=list(pool.map(lambda q:collect(project,extra=q),topics))
-   groups=[register_evidence(rows,errors)[:4] for rows,errors in snapshots]
-   combined=list({row['id']:row for group in zip(*[rows+[None]*(4-len(rows)) for rows in groups]) for row in group if row}.values())
-   if combined:
-    try:out.update(extract([key for key in units if key not in out],combined,benchmarks))
-    except Exception as exc:st.warning('Investment extraction unavailable: '+str(exc))
+   rows=list({r['id']:r for results,errors in snapshots for r in register_evidence(results,errors)}.values())
+   rows=list({r['id']:r for r in rows+list(S.sources)}.values())
+   capital=('equipment','installation','construction','infrastructure','engineering','land_capital','working_capital')
+   operating=('raw','other','water','water_price','energy','tariff','gas','gas_price','waste')
+   groups=(capital,operating,tuple(key for key in units if key not in capital+operating))
+   for index,group in enumerate(groups):
+    keys=[key for key in group if key not in out]
+    chosen=relevant(rows,[COSTS[key] for key in keys if key in COSTS],12)
+    if not keys or not chosen:continue
+    try:out.update(extract(keys,chosen,benchmarks if index==0 else None))
+    except RuntimeError as exc:st.warning('Investment evidence group unavailable: '+str(exc))
   return {**out,'_benchmarks':benchmarks}
  proposed=dict(run_once('investment_v55',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
  proposed.pop('_benchmarks',None)
@@ -580,7 +590,8 @@ elif S.step==3:
    for offset in range(0,len(gaps),7):
     subset=gaps[offset:offset+7]
     try:
-     payload=ask_screening(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in subset} }. Use direct numeric value, exact unit, and a short project-specific basis for each key. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Convert any annual cost to OMR/{S.unit} before returning per-output amounts. Do not use annual project costs as unit prices. For a variable cost above 100× the modeled selling price, leave it unresolved for review. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }.')
+     focused=relevant(S.sources,[COSTS[key] for key in subset if key in COSTS],8)
+     payload=ask_screening(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in subset} }. Use direct numeric value, exact unit, and a short project-specific basis for each key. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Convert any annual cost to OMR/{S.unit} before returning per-output amounts. Do not use annual project costs as unit prices. For a variable cost above 100× the modeled selling price, leave it unresolved for review. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }. Quantify the basis for each estimate and distinguish published inputs from assumptions.',focused)
      additions.update(draft_inputs(payload,subset,expected))
     except RuntimeError as exc:
      st.warning(str(exc))

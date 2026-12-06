@@ -6,6 +6,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from datetime import datetime, timezone
 from research import web, oman_news
+from evidence_selection import CRITERIA, relevant, hydrate_passages, signals
 from cloud_ai import _complete, parse_object
 
 WEIGHTS = {'Feedstock': 20, 'Energy': 20, 'Water': 15, 'Infrastructure': 10,
@@ -190,6 +191,13 @@ def assess(project, capacity, unit, sources):
         for record in discovery:
             for name in re.findall(pattern, record.get('title', '') + ' ' + record.get('text', '')):
                 if is_geographic_site(name, record) and norm(name) not in [norm(x) for x in names]: names.append(name)
+    # Keep geographic names recovered from product-relevant publications even after an AI nomination.
+    product_rows=[row for row in discovery if project_words & set(norm(row['text']+' '+row['title']).split())]
+    for row in product_rows:
+        pattern=r'\b(?:Special Economic Zone (?:at|in) [A-Z][A-Za-z-]+|[A-Z][A-Za-z-]+(?: [A-Z][A-Za-z-]+){0,2} (?:Free Zone|Industrial City|Industrial Estate))\b'
+        for name in re.findall(pattern,row['text']+' '+row['title']):
+            if is_geographic_site(name,row) and norm(name) not in [norm(x) for x in names]:
+                names.append(name)
     names = names[:4]
     if not names: return {'sites': [], 'errors': errors + ['No individually named geographic industrial site found; project names were excluded.']}
     targeted_queries = []
@@ -205,19 +213,29 @@ def assess(project, capacity, unit, sources):
         domains=('madayn.om','opaz.gov.om','apsr.om','investoman.om')
         words=re.findall(r'\b(feedstock|electricity|water|utility|land|port|capacity|incentive|permit)\b',text,re.I)
         return (not any((urlsplit(row.get('url','')).hostname or '').removeprefix('www.')==domain for domain in domains),-len(set(words)),row['id'])
-    relevant_by_site={name:sorted((r for r in allrows if matches(name,r)),key=priority)[:12] for name in names}
-    combined = list({r['id']: r for rows in relevant_by_site.values() for r in rows[:4]}.values())
-    try:
-        batch = ai(f'Assess each individual site {names} for {project} at {capacity} {unit}/year. Return exactly this JSON structure: {{\"sites\": [{{\"name\": \"EXACT SITE NAME\", \"criteria\": {{\"Energy\": {{\"status\": \"supported\", \"source_id\": 1, \"quote\": \"verbatim excerpt\", \"basis\": \"explanation\"}}}}}}]}}. Example structure only, not evidence. Include every site and each criterion keyed by {list(WEIGHTS)}. For each criterion provide status (supported, constraint, unsuitable, unknown), one source_id, exact verbatim quote from that source, and a concise evidence basis. Separate general availability from capacity suitable for this project. Evidence for a utility connection, tariff alone, or nearby resource without an applicable quantity is a constraint. Use unknown for absent evidence.', combined)
-    except Exception as exc:
-        errors.append('Assessment AI: ' + str(exc)); batch = {}
-    sites = []
+    relevant_by_site={name:relevant(sorted((r for r in allrows if matches(name,r)),key=priority),CRITERIA.values(),16)
+                      for name in names}
+    sites=[]
     for name in names:
-        relevant = relevant_by_site[name]
-        site = evaluate(name, normalize_assessment(batch, name), relevant, require_resource_scale=True)
-        if not site['coverage'] and relevant:
-            errors.append(f'{name}: no criterion passed source/quote validation; see retained evidence.')
-        site['candidate_sources'] = [r['id'] for r in relevant[:8]]
+        excerpts=relevant_by_site[name]
+        try:
+            payload=ai(f'Assess only {name} for {project} at {capacity} {unit}/year. Return name and criteria keyed by {list(WEIGHTS)}. Each criterion has status, passage_id selecting one numbered excerpt, and basis. Select supported only if the passage establishes relevant suitability, constraint for project precedent or uncertain capacity, and unknown if absent. A separate project never proves utility capacity for this proposal.',excerpts) if excerpts else {}
+            extracted=normalize_assessment(hydrate_passages(payload,excerpts),name)
+        except Exception as exc:
+            errors.append(f'{name} assessment: '+str(exc));extracted={}
+        site=evaluate(name,extracted,excerpts,require_resource_scale=True)
+        # A direct criterion mention provides provisional context if the model dropped it.
+        for key, row in site['criteria'].items():
+            if row['status']!='unknown':continue
+            passage=next((entry for entry in excerpts if signals({'text':entry['text']},CRITERIA[key])),None)
+            if not passage:continue
+            row.update(status='constraint',score=5,quote=passage['text'],source_ids=[passage['id']],
+                       basis='Site-linked publication mentions this criterion. Confirm applicability and allocation for this proposal.',
+                       diagnostic='')
+            site['coverage']+=WEIGHTS[key]
+            site['lower']=round(site['lower']+WEIGHTS[key]*.05,2)
+        site['upper']=round(site['lower']+(100-site['coverage'])/10,2)
+        site['candidate_sources']=[r['id'] for r in excerpts]
         sites.append(site)
     sites.sort(key=lambda x: (-x['eligible'], -x['lower'], -x['coverage'], norm(x['name'])))
     return {'sites': sites, 'errors': errors}
