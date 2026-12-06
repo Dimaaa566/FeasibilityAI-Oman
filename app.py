@@ -258,8 +258,8 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
- S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.4 evidence assessment')
+ S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.5 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -434,7 +434,7 @@ if S.step==0:
   S.capacity_links=approved['capacity']['links']
   go(1)
 elif S.step==1:
- from location_screen import assess, LOCATION_WEIGHTS, apply_plot_area, alternative_risks
+ from location_screen import assess, LOCATION_WEIGHTS, apply_plot_area, alternative_risks, canonical_location
  preference=S.get('project_definition',{}).get('preferred_location','')
  if preference:st.caption('Preferred location entered by user: '+preference)
  def locations():
@@ -444,16 +444,16 @@ elif S.step==1:
    if not result.get('sites'):raise RuntimeError('No industrial candidates were retrieved.')
    return result
  if not S.get('manual') and st.button('Retry location research'):
-  S.done.pop('locations_v584',None);S['location_attempted']=False;st.rerun()
- result=S.done.get('locations_v584')
+  S.done.pop('locations_v585',None);S['location_attempted']=False;st.rerun()
+ result=S.done.get('locations_v585')
  if result is None and not S.get('location_attempted') and not S.get('manual'):
-  S['location_attempted']=True;result=run_once('locations_v584',locations)
+  S['location_attempted']=True;result=run_once('locations_v585',locations)
  result=result or {};sites=result.get('sites',[])
  locations_state=S.done.setdefault('locations',{})
  locations_state['sites']=sites
+ weights=result.get('weights',LOCATION_WEIGHTS)
+ preferred=next((x for x in sites if x['name']==result.get('preferred')),sites[0] if sites else None)
  if sites:
-  weights=result.get('weights',LOCATION_WEIGHTS)
-  preferred=next((x for x in sites if x['name']==result.get('preferred')),sites[0])
   locations_state.update(preferred=preferred['name'],weights=weights,capacity=S.capacity,
                          unit=S.unit,directories=result.get('directories',[]))
   with st.expander('Optional land cost estimate'):
@@ -495,13 +495,32 @@ elif S.step==1:
      st.caption(f"{key.replace('_',' ').capitalize()} · {amount}. {row['basis']}")
    for parameter in x['economic_parameters'].values():
     parameter['links']=[row['url'] for row in refs(parameter)]
-  names=[x['name'] for x in sites]
-  initial=next((name for name in (S.site,preference,preferred['name']) if name in names),preferred['name'])
-  site=st.selectbox('Location for preliminary assessment',names,index=names.index(initial))
-  choice=next(x for x in sites if x['name']==site)
+ else:st.warning('No industrial candidates have been assessed. Run location research or enter a provisional location.')
+ names=[x['name'] for x in sites]
+ def clear_provisional():
+  S.location_provisional=''
+ dropdown=None
+ if names:
+  initial=next((canonical_location(name,names) for name in (S.site,preference,preferred['name'])
+                if name and canonical_location(name,names) in names),preferred['name'])
+  dropdown=st.selectbox('Location for preliminary assessment',names,index=names.index(initial),
+                        key='location_dropdown',on_change=clear_provisional)
+ provisional=st.text_input('Provisional industrial location',
+      value=preference if preference and canonical_location(preference,names) not in names else '',
+      key='location_provisional',placeholder='Optional · type a location and press Enter',
+      help='Press Enter or leave the field to review this selection. Clear the field to use the dropdown.')
+ typed=provisional.strip()
+ site=canonical_location(typed,names) if typed else dropdown
+ if site:
+  choice=next((x for x in sites if x['name']==site),{'name':site,'economic_parameters':{}})
+  if typed:st.caption(f'Location to review: {site}')
+  alternate=preferred is not None and site!=preferred['name']
+  unassessed=site not in names
   alternative_ok=True
-  if site!=preferred['name']:
-   st.warning(f"Alternative location risks for {site} compared with {preferred['name']}")
+  if alternate or unassessed:
+   if alternate:st.warning(f"Alternative location risks for {site} compared with {preferred['name']}")
+   else:st.warning(f'Provisional location risks for {site}: published site evidence is unavailable in this assessment.')
+   if unassessed:st.write('This location has no scored assessment. Obtain site-specific supplier, land and logistics quotes.')
    for risk in alternative_risks(choice,preferred,weights):st.write('• '+risk)
    alternative_ok=st.checkbox('I reviewed the alternative location risks',key=f'alternative-risk-{site}')
   confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.',key=f'location-confirm-{site}')
@@ -510,15 +529,9 @@ elif S.step==1:
     for k in ['engineering','engineering_v55','engineering_v570','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
     S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    locations_state['approved']={'name':site,'basis':'User approved preliminary location',
-       'economic_parameters':choice['economic_parameters']}
+       'economic_parameters':choice['economic_parameters'],
+       'alternative_risks_acknowledged':bool((alternate or unassessed) and alternative_ok)}
    S.site=site;S.location_supported=False;go(2)
- else:st.warning('No industrial candidates have been assessed. Run location research or enter a provisional location.')
- with st.expander('Enter a provisional location',expanded=bool(S.get('manual'))), st.form('provisional_location'):
-  manual_site=st.text_input('Provisional industrial location',value=S.get('project_definition',{}).get('preferred_location',''))
-  if st.form_submit_button('Use provisional location') and manual_site.strip():
-   for key in ('engineering','engineering_v55','engineering_v570','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
-   S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
-   S.site=manual_site.strip();S.location_supported=False;S.done['locations']['approved']={'name':S.site,'basis':'User-provided location'};go(2)
 elif S.step==2:
  def engineering():
   rr=research('greenfield commercial manufacturing process technology alternatives equipment efficiency technical review')
@@ -604,6 +617,10 @@ elif S.step==3:
    for key,value in reference.get('parameters',{}).items():
     out[key]={'value':value,'status':'Official reference rate — confirm applicability',
               'basis':reference['condition'],'links':[reference['url']]}
+  from location_screen import location_proposals
+  approved_location=S.done.get('locations',{}).get('approved',{})
+  if approved_location.get('name')==S.site:
+   out.update(location_proposals(approved_location))
   selected=S.done.get('engineering',{}).get('selected_route',{})
   for item in items(selected,'resource_requirements'):
    key=item.get('key')

@@ -59,3 +59,21 @@ def test_location_research_retains_shortlist_without_complete_evidence(monkeypat
  ls.apply_plot_area(priced,20000)
  assert priced['economic_parameters']['land']['value']==20000
  assert priced['economic_parameters']['land']['status']=='Engineering estimate'
+
+
+def test_provisional_location_aliases_keep_shortlist_economics():
+ from location_screen import canonical_location, location_proposals, alternative_risks
+ sohar = 'Sohar Free Zone'
+ duqm = 'Special Economic Zone at Duqm'
+ assert canonical_location(' Suhar free-zone ', [sohar, duqm]) == sohar
+ assert canonical_location('SOHAR region', [sohar, duqm]) == sohar
+ assert canonical_location('SEZAD', [sohar, duqm]) == duqm
+ assert canonical_location('Sohar Industrial City', [sohar, duqm]) == 'Sohar Industrial City'
+ assert canonical_location('Sohar Port', [sohar, duqm]) == 'Sohar Port'
+ reference = {'value': 10, 'links': ['https://madayn.om/'], 'status': 'Engineering estimate'}
+ approved = {'economic_parameters': {'land': reference, 'land_rate': reference, 'tariff': {'value': None}}}
+ assert location_proposals(approved) == {'land': reference}
+ warnings = alternative_risks({'criteria': {}}, {'criteria': {
+     'Water': {'score': 6, 'basis': 'Desalinated water precedent'}}}, {'Water': 1})
+ assert 'Missing site evidence' in warnings[0] and 'Desalinated water precedent' in warnings[0]
+ assert 'CAPEX' in warnings[0] and 'OPEX' in warnings[0]

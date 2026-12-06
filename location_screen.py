@@ -213,9 +213,28 @@ def site_match(name, record, aliases=()):
     return any(f' {norm(label)} ' in text for label in (name,*aliases) if label)
 
 
+def location_key(name):
+    return re.sub(r'[^\w]|_', '', norm(name))
+
+
+def canonical_location(name, candidates=()):
+    from location_catalog import SITES
+    key = location_key(name)
+    for label, profile in SITES.items():
+        if key in {location_key(label), *(location_key(alias) for alias in profile.get('aliases', ()))}:
+            return label
+    return next((label for label in candidates if location_key(label) == key), str(name).strip())
+
+
+def location_proposals(approved):
+    """Carry priced site inputs forward for review, with their evidence and conditions."""
+    return {key: row for key, row in approved.get('economic_parameters', {}).items()
+            if key != 'land_rate' and row.get('value') is not None and row.get('links')}
+
+
 def official_source(url):
     host=(urlsplit(url).hostname or '').removeprefix('www.')
-    return host in {'opaz.gov.om','madayn.om','hydrom.om','fm.gov.om','apsr.om','mem.gov.om'} or host.endswith('.gov.om')
+    return host in {'opaz.gov.om','madayn.om','hydrom.om','fm.gov.om','apsr.om','mem.gov.om','soharportandfreezone.om'} or host.endswith('.gov.om')
 
 
 def profile_rows(name, profile):
@@ -227,6 +246,9 @@ def profile_rows(name, profile):
             text,url=profile[kind]
             rows.append({'title':name,'url':url,'text':text,'kind':'Official project precedent',
                          'precedent':kind,'checked':CHECKED})
+    for key, (description, url) in profile.get('operator_evidence', {}).items():
+        rows.append({'title':name,'url':url,'text':description,'kind':'Published operator evidence',
+                     'operator_criterion':key,'checked':CHECKED})
     return rows
 
 
@@ -265,7 +287,7 @@ def assess(project, capacity, unit, sources):
     for row in registered:
         if not official_source(row['url']):continue
         for name in re.findall(pattern,row['title']+' '+row['text']):
-            if not is_geographic_site(name,row) or any(norm(name) in {norm(key),*(norm(x) for x in info.get('aliases',()))} for key,info in profile_by_name.items()):
+            if not is_geographic_site(name,row) or canonical_location(name, profile_by_name) in profile_by_name:
                 continue
             profile_by_name[name]={'url':row['url'],'facts':{}}
 
@@ -284,13 +306,19 @@ def assess(project, capacity, unit, sources):
             priority=(int(local_exact>=1),int(sector_fit),local_exact)
         ranked.append((priority,name,profile,observations,linked))
     ordered=sorted(ranked,key=lambda item:(tuple(-v for v in item[0]),-len(item[3]),norm(item[1])))[:4]
+    def refresh(item):
+        _, name, profile, _, _ = item
+        urls = {profile['url'], *(url for _, url in profile.get('operator_evidence', {}).values())}
+        return [row for url in sorted(urls) for row in fresh_profile(name,url)]
+
     with ThreadPoolExecutor(max_workers=4) as pool:
-        fresh=list(pool.map(lambda item:fresh_profile(item[1],item[2]['url']),ordered))
+        fresh=list(pool.map(refresh,ordered))
 
     target=[]
-    for _,name,_,_,_ in ordered:
-        target.extend([f'{name} Oman electricity water natural gas industrial connections tariff',
-                       f'{name} {project} Oman feedstock logistics environment permits industrial rent'])
+    for _,name,profile,_,_ in ordered:
+        host=urlsplit(profile['url']).hostname
+        target.extend([f'{name} {project} feedstock renewable electricity process water supply capacity site:{host}',
+                       f'{name} annual industrial land rent usufruct environmental permit EIA site:{host}'])
     extra,extra_errors=search(target,timeout=14)
     errors.extend(extra_errors)
     supplements=register(extra,sources)
@@ -312,7 +340,7 @@ def assess(project, capacity, unit, sources):
                 key=='Infrastructure' or key=='Energy' and 'renewable electricity' in r['text'] or
                 key=='Water' and 'desalinated water' in r['text'] or key=='Logistics' and 'Port of' in r['text'])),None)
             found=next((r for r in rows if not r.get('criterion') and r.get('precedent')!='regional'
-                        and official_source(r['url']) and re.search(pattern,r['text'],re.I)),None)
+                        and official_source(r['url']) and (r.get('operator_criterion')==key or re.search(pattern,r['text'],re.I))),None)
             ref=exact or precedent or found
             if ref:
                 status='published' if exact else 'precedent' if precedent else 'indicative'
@@ -395,15 +423,20 @@ def apply_plot_area(site, area):
 def alternative_risks(site, preferred, weights):
     gaps=[]
     for key in weights:
-        selected=site['criteria'][key]['score']
-        better=preferred['criteria'][key]['score']
-        if selected is None or better is not None and selected<better:
-            current=site['criteria'][key]['status']
-            edge=(f' The preferred site has {preferred["criteria"][key]["status"]} evidence.'
-                  if better is not None and (selected is None or selected<better) else '')
-            gaps.append(f'{key} ({current}).{edge} {CHECKS[key]}')
-    if not gaps:
-        gaps.append('Confirm delivered site economics and connection commitments. The score advantage is preliminary and cost quotes may reverse it.')
+        criterion=site.get('criteria', {}).get(key,{})
+        selected=criterion.get('score')
+        preferred_row=(preferred or {}).get('criteria', {}).get(key,{})
+        better=preferred_row.get('score')
+        status=criterion.get('status','pending')
+        if status in ('constraint','unsuitable'):
+            gaps.append(f'{key} — documented constraint. {criterion["basis"]} {CHECKS[key]}')
+        elif selected is None or better is not None and selected<better or key in (
+                'Feedstock','Energy','Water','Land','Logistics','Environment and safety'):
+            published=criterion.get('basis') if status in ('published','precedent','indicative') else ''
+            finding=f'Published evidence: {published} ' if published else 'Missing site evidence. '
+            comparison=(f'Preferred site basis: {preferred_row["basis"]} '
+                        if better is not None and (selected is None or selected<better) else '')
+            gaps.append(f'{key} — {finding}{comparison}{CHECKS[key]}')
     return gaps
 
 def provisional_site(site):

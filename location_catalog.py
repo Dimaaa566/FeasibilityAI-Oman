@@ -9,6 +9,8 @@ HYDROM = 'https://hydrom.om/Media/Pdf/Oman-Green-Hydrogen-Strategy-December-2024
 HYPORT = ('https://opaz.gov.om/en/media-center/news/2022/'
           'opaz-signs-a-second-land-reservation-agreement-with-hyport-duqm-to-set-up-a-500-mw-green-hydrogen-and-ammonia-production-plant-in-duqm')
 CHECKED = '2026-12-07'
+SOHAR_GUIDE = ('https://soharportandfreezone.om/wp-content/uploads/2025/04/'
+               'SOHAR-Freezone-Investors-Guideline_-English-1.pdf#page=14')
 
 # Explicitly scoped observations from official pages. A project or regional precedent
 # indicates development activity, without creating capacity or commercial entitlements.
@@ -36,7 +38,13 @@ SITES = {
     },
     'Sohar Free Zone': {
         'url': OPAZ+'/zones/sohar-free-zone',
-        'aliases': ('Sohar Freezone',),
+        'aliases': ('Sohar', 'Suhar', 'Sohar region', 'Suhar region', 'Suhar Free Zone', 'Sohar Port and Freezone'),
+        'operator_evidence': {
+            'Energy': ('The operator names Nama Distribution and Oman Electricity Transmission as grid providers. '
+                       'A new connection application is required. Renewable supply and project capacity are unconfirmed.', SOHAR_GUIDE),
+            'Water': ('The operator names Majis Industrial Services as the water provider. '
+                      'Process-water allocation, quality and price require a supplier quote.', SOHAR_GUIDE),
+        },
         'facts': {
             'Logistics': 'The zone provides access to Sohar Port and international shipping routes.',
             'Land': 'OPAZ describes plot allocation and a project usufruct agreement.',
