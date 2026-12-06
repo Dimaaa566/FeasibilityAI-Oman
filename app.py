@@ -203,7 +203,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.6 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.7 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -282,7 +282,7 @@ if S.step==0:
   S.project=p;S.unit=u;S.capacity=selected_capacity;S.case=mode
   go(3 if mode in cases else 1)
 elif S.step==1:
- from location_screen import assess, WEIGHTS
+ from location_screen import assess, WEIGHTS, provisional_site
  import time
  def locations():
   with st.spinner('Discovering individual sites and checking project-specific resources…'):
@@ -341,7 +341,7 @@ elif S.step==1:
   if winner and all(winner['lower']>x['upper'] for x in sites if x is not winner):st.success('Preliminary recommended location: '+winner['name'])
   elif result.get('provisional'):
    st.info('Provisional recommendation: '+result['provisional']+'. '+result['reason'])
-  elif sites[0]['coverage']>=20 and sites[0]['lower']>0 and not any(v['status']=='unsuitable' for v in sites[0]['criteria'].values()):
+  elif provisional_site(sites[0]):
    result['provisional']=sites[0]['name']
    result['reason']='Strongest conservative evidence score among the current candidates. Overlapping intervals prevent a firm ranking; verify actual resource capacity and permits.'
    st.info('Provisional recommendation: '+result['provisional']+'. '+result['reason'])
@@ -601,8 +601,8 @@ elif S.step==3:
  else:direct=dict(proposed)
 
  if S.get('case') not in cases:
-  with st.expander('Review or override financial inputs',expanded=bool(S.get('manual'))):
-   st.caption('Enter explicit scenario assumptions for unknowns or adjust a researched value. Overrides are recorded as unverified.')
+  with st.expander('Review or override financial inputs',expanded=bool(S.get('manual'))), st.form('manual_financial_basis'):
+   st.caption('Enter your values, then select Apply manual inputs before approval. Overrides are recorded as user-provided assumptions.')
    invalid=[];overrides={}
    for k in active_units:
     if k=='capacity':continue
@@ -622,6 +622,7 @@ elif S.step==3:
     except ValueError:v=None
     if v is None:invalid.append(k)
     else:overrides[k]={'value':v,'status':'User scenario assumption','basis':'Explicit project input. Independently verify before use.','links':[]}
+   st.form_submit_button('Apply manual inputs')
    if draft and draft['adopted']:
     manual={**direct,**seeds,**overrides}
     proposed={**manual,**calculate_draft(draft['recipes'],manual,S.capacity,number)}

@@ -163,8 +163,14 @@ def assess(project, capacity, unit, sources):
     rows, errors = search(queries)
     discovery = register(rows, sources)
     discovery = list({r['id']: r for r in (list(sources) + discovery) if r.get('text')}.values())
-    discovery = sorted(discovery, key=lambda r: (not bool(re.search(
-        r'industrial|free zone|economic zone|port|duqm|sohar|salalah', r.get('title', ''), re.I)), r['id']))[:60]
+    generic={'plant','project','oman','industrial','manufacture','manufacturing','production','new','assessment'}
+    project_words=set(norm(project).split())-generic
+    def discovery_priority(row):
+        text=norm(row.get('title','')+' '+row.get('text',''))
+        overlap=len(project_words & set(text.split()))
+        geographic=any(term in text for term in SITE_TERMS)
+        return (-overlap,not geographic,row['id'])
+    discovery=sorted(discovery,key=discovery_priority)[:60]
     if not discovery: return {'sites': [], 'errors': errors + ['No live location discovery evidence retrieved.']}
     try:
         found = ai(f'Identify up to five individual geographic industrial locations in Oman relevant to {project} at {capacity} {unit}/year. Return sites array with exact name and source_id. Exclude project names, operators, companies, and plant/facility names. A cited source must establish the candidate as a geographic zone, estate, port, or industrial city.', discovery)
@@ -213,3 +219,13 @@ def assess(project, capacity, unit, sources):
         sites.append(site)
     sites.sort(key=lambda x: (-x['eligible'], -x['lower'], -x['coverage'], norm(x['name'])))
     return {'sites': sites, 'errors': errors}
+
+
+def provisional_site(site):
+    """A high land/logistics score cannot replace basic process-utility evidence."""
+    criteria=site.get('criteria',{})
+    for key in ('Energy','Water'):
+        row=criteria.get(key,{})
+        if row.get('status') not in ('supported','constraint') or not row.get('source_ids'):
+            return False
+    return not any(row.get('status')=='unsuitable' for row in criteria.values())

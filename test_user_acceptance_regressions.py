@@ -18,3 +18,10 @@ def test_optional_depreciation_changes_cash_flows_only_while_asset_is_depreciati
     assert changed['TCI (OMR)']==current['TCI (OMR)']
     assert other[0]['depreciation']>flows[0]['depreciation']
     assert all(year['depreciation']==0 for year in other[5:])
+
+
+def test_location_land_and_logistics_alone_cannot_trigger_recommendation():
+    from location_screen import provisional_site
+    established={'status':'constraint','source_ids':[1]}
+    assert not provisional_site({'criteria':{'Land':established,'Logistics':established}})
+    assert provisional_site({'criteria':{'Energy':established,'Water':established}})
