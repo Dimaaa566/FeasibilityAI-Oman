@@ -107,3 +107,13 @@ def test_inactive_utility_rate_has_explicit_provenance():
     item=calculate_draft({},base,36000,validate)['gas_price']
     assert item['value']==0 and item['method']=='inactive' and item['depends_on']==['gas']
     assert 'gas_price' not in calculate_draft({}, {'gas':{'value':.1}},36000,validate)
+
+
+def test_hypothetical_cost_factor_retains_its_driver_when_model_returns_direct_value():
+    from screening import draft_inputs
+
+    assumptions = {'installation': {'method': 'direct', 'value': 180, 'unit': 'OMR',
+                                     'basis': 'Installation factor 0.15 × equipment value'}}
+    result = draft_inputs(assumptions, ['installation'], {'installation':'OMR'})
+    assert result['installation']['method'] == 'factor'
+    assert result['installation']['rate'] == .15

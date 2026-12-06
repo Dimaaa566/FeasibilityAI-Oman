@@ -97,6 +97,11 @@ def draft_inputs(payload, missing, expected):
             if (spec.get('quantity_unit')!=quantity_unit.format(unit=unit_name) or
                     spec.get('rate_unit')!=rate_unit.format(unit=unit_name)):
                 continue
+        if key in FACTORS and spec.get('method') in ('direct', None):
+            driver, _ = FACTORS[key]
+            match = re.search(rf'(?i)\b(0?\.\d+|1(?:\.0+)?)\s*[×*]\s*{driver}\b', _basis(spec))
+            if match:
+                spec = {**spec, 'method':'factor', 'rate':float(match[1])}
         # Preserve the existing guard against tonne/kg confusion in direct assumptions.
         if expected[key].endswith('/tonne') and re.search(r'(?i)(?:/|\bper\s+)(?:kg|kilograms?)\b', _basis(spec)):
             continue
