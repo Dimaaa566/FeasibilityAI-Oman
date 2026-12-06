@@ -231,7 +231,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.6 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.7.7 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -404,7 +404,7 @@ elif S.step==2:
   except RuntimeError as exc:
    S['engineering_v55_error']=str(exc);result={}
   result=hydrate_passages(result,rr[:16])
-  from technology import group_stages, normalize_comparisons
+  from technology import group_stages, normalize_comparisons, qualitative_route_evidence
   cited=normalize_comparisons(result,[row['id'] for row in rr])
   choices=list(dict.fromkeys(str(value).strip() for route in items(result,'routes')
       for value in (route.get('technology_choices') or []) if isinstance(value,str) and value.strip()))[:4]
@@ -422,6 +422,9 @@ elif S.step==2:
     if items(comparison,'stages'):result['stages']=items(result,'stages')+items(comparison,'stages')
    except RuntimeError:
     pass
+  verified=normalize_comparisons(result,[row['id'] for row in rr])
+  if not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in verified):
+   result['stages']=qualitative_route_evidence(choices,rr)
   routes=[r for r in items(result,'routes') if isinstance(r.get('name'),str) and r['name'].strip()]
   if not routes:routes=fallback_process_options(S.project,rr)
   return {'routes':routes,'stages':group_stages(items(result,'stages')),'risks':items(result,'risks')}
@@ -623,7 +626,8 @@ elif S.step==3:
      if len(offers)==1:seed['price']=offers[0]
    except RuntimeError as exc:st.warning(str(exc))
   first=resolve_draft({'recipes':additions,'calculations':calculations},{**proposed,**seed})
-  gaps=[key for key in remaining if key not in first and key not in seed]
+  physical={'equipment','installation','construction','infrastructure','raw','water','energy','gas','other','waste','labor','maintenance','logistics'}
+  gaps=[key for key in remaining if key not in seed and (key not in first or (key in physical and first[key].get('method')=='direct'))]
   if gaps:
    retry=gaps
    from location_screen import search
@@ -650,8 +654,12 @@ elif S.step==3:
     subset=retry[offset:offset+4]
     try:
      focused=relevant(live+list(S.sources),[COSTS[key] for key in subset if key in COSTS],8)
-     payload=ask_screening(context+f' Complete only these missing hypothetical screening assumptions: { {key:expected[key] for key in subset} }. Use exact unit, and a short project-specific basis for each key. For installation, construction, infrastructure, engineering and maintenance return method factor and fractional rate against bare equipment. For overhead use factor against labor. For other fields use direct numeric value unless a documented quantity × rate or scaling equation is available. Use fractions and integer years. Zero requires not_applicable true and an explicit basis. Convert any annual cost to OMR/{S.unit} before returning per-output amounts. Do not use annual project costs as unit prices. For a variable cost above 100× the modeled selling price, leave it unresolved for review. Currently proposed inputs: { {k:v["value"] for k,v in first.items()} }. Quantify the basis for each estimate and distinguish published inputs from assumptions. '+EQUATION_INSTRUCTIONS,focused)
-     additions.update(draft_inputs(payload,subset,expected))
+     payload=ask_screening(context+f' Derive the missing inputs { {key:expected[key] for key in subset} } using engineering operands. '
+      'Return only the calculations object; do not return flat numeric guesses. Prefer operands with a numbered passage. '
+      'For water or feed, calculate the mass balance with an element-balanced equation or documented yield, then apply separately identified conversion or loss assumptions. '
+      'Exclude water, gas and electricity from raw-material cost when those utilities have their own lines. '
+      'For a quantity lacking a defensible numerical basis, omit the recipe. '
+      'Use refs only for previously approved compatible quantities. '+EQUATION_INSTRUCTIONS,focused)
      if isinstance(payload.get('calculations'),dict):calculations.update({k:v for k,v in payload['calculations'].items() if k in subset})
     except RuntimeError as exc:
      st.warning(str(exc))

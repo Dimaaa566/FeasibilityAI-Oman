@@ -70,3 +70,47 @@ def fallback_process_options(project, records):
                        'equipment':[],'process_blocks':[],'technology_choices':[]})
         if len(result)==2:break
     return result
+
+
+def qualitative_route_evidence(choices, records):
+    """Recover descriptive options from exact live passages when structured extraction fails."""
+    def words(value):
+        return ' '.join(re.findall(r'[a-z0-9]+',value.casefold()))
+
+    stages = []
+    ignored = {'the','and','with','using','for','from','and','or','as','by','of','phase','separation'}
+    for choice in choices:
+        if not isinstance(choice,str) or not choice.strip():
+            continue
+        parts = re.findall(r'\(([^()]*)\)',choice)
+        names = [re.sub(r'\([^()]*\)','',choice).strip(),*parts]
+        alternatives = {}
+        for row in records:
+            title, passage = row['title'],row['text']
+            combined = title+' '+passage
+            for name in names:
+                norm = words(name)
+                if not norm or f' {norm} ' not in f' {words(combined)} ':
+                    continue
+                labels = [name]
+                # Recover named variants within the same duty from explicitly comparative titles.
+                if re.search(r'compar|alternativ|pathway|\bor\b',title,re.I):
+                    root = norm.split()[-1]
+                    pattern = rf'\b([A-Za-z]+(?:[- ][A-Za-z]+)?)\s+({re.escape(root)})\b'
+                    labels.extend(f'{a} {b}' for a,b in re.findall(pattern,title,re.I)
+                                  if not (set(words(a).split()) & ignored))
+                for label in labels:
+                    normalized = words(label)
+                    if not normalized or normalized in alternatives:
+                        continue
+                    # Match the actual text used for acceptance, not a title-only assertion.
+                    sentences = re.split(r'(?<=[.!?])\s+',passage)
+                    quote = next((part for part in sentences if f' {normalized} ' in f' {words(part)} '),None)
+                    if not quote or len(quote)<12:
+                        continue
+                    alternatives[normalized] = {'technology':label,'efficiency':'See source comparison',
+                        'limitations':'Qualitative screening evidence. Applicability, maturity and sizing require review.',
+                        'quote':quote,'source_ids':[row['id']]}
+        if alternatives:
+            stages.append({'stage':names[0] or choice,'alternatives':list(alternatives.values())[:4]})
+    return stages

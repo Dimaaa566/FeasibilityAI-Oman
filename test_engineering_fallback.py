@@ -25,3 +25,13 @@ def test_operating_power_and_cited_output_calculate_intensity():
     assert calculate()['energy']['value']==500
     payload['energy']['operands'][1]['unit']='tonne'
     assert calculate()=={}
+
+
+def test_qualitative_route_rows_require_an_exact_passage():
+    from technology import qualitative_route_evidence
+    records = [{'id': 7, 'title': 'Packed tower and tray absorption alternatives',
+                'text': 'Tray absorption was tested. Packed tower absorption has a lower pressure drop.'}]
+    stages = qualitative_route_evidence(['Tray absorption','Invented option'], records)
+    assert len(stages) == 1
+    assert stages[0]['alternatives'][0]['quote'] == 'Tray absorption was tested.'
+    assert stages[0]['alternatives'][0]['source_ids'] == [7]
