@@ -48,4 +48,4 @@ def test_location_mocked_research(monkeypatch):
  def ai(prompt,rows):
   if 'Identify' in prompt:return {'sites':[{'name':'Example Free Zone','source_id':1}]}
   return {'sites':[{'name':'Example Free Zone','criteria':{'Energy':{'status':'supported','source_id':1,'quote':r['text']}}}]}
- monkeypatch.setattr(ls,'ai',ai); result=ls.assess('Example plant',100,'tonne',[]);assert result['sites'][0]['coverage']==20
+ monkeypatch.setattr(ls,'oman_news',lambda project: []); monkeypatch.setattr(ls,'ai',ai); result=ls.assess('Example plant',100,'tonne',[]);assert result['sites'][0]['coverage']==20

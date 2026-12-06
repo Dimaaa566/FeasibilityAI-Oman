@@ -48,3 +48,22 @@ def test_live_government_search_uses_project_keywords(monkeypatch):
     rows=research.oman_news('Oman recycled polyester production plant')
     assert len(rows)==1 and '18,000' in rows[0]['text']
     assert rows[0]['kind']=='Oman Foreign Ministry live publication'
+
+
+def test_adopting_reviewed_draft_commits_session_state():
+    from streamlit.testing.v1 import AppTest
+
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
+    state=app.session_state
+    state['step']=3
+    state['project']='Industrial screening interaction test'
+    state['capacity']=1000
+    state['unit']='tonne'
+    state['site']='Industrial location'
+    state['route']='Process route'
+    state['done']={'investment_v55':{'capacity':{'value':1000,'status':'User approved'}}}
+    state['investment_draft']={'seed':{'price':{'value':60,'basis':'Test assumption','status':'Hypothetical','links':[]}},'recipes':{},'adopted':False}
+    app.run(timeout=10)
+    next(button for button in app.button if button.label=='Adopt preliminary screening estimates').click().run(timeout=10)
+    assert state['investment_draft']['adopted']
+    assert not list(app.exception)

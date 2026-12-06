@@ -203,7 +203,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.8 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.6.9 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -375,6 +375,14 @@ elif S.step==2:
    result=ask(f'For {S.project} at {S.site} and {S.capacity} {S.unit}/year, give at most two routes and up to three stage comparisons. Prioritize commercial applicability, equipment, resource demand and trade-offs. Keep individual entries concise. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations, quote (an exact uninterrupted excerpt from the supplied source), and source_ids. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Use the same technology names in route technology_choices and in comparisons. Include a route only if useful process stages can be stated. Return routes array with name, technology_choices list, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, conceptual_controls list, resource_requirements list (key energy, water or gas; value as original intensity; unit such as kWh/{S.unit}, exact quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
   except RuntimeError as exc:
    S['engineering_v55_error']=str(exc);result={}
+  from technology import normalize_comparisons
+  cited=normalize_comparisons(result,[row['id'] for row in rr])
+  if not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in cited):
+   try:
+    comparison=ask(f'For {S.project}, compare technologies within distinct production stages. Use only the supplied excerpts. Return JSON with a stages array. Each item has stage and alternatives; each alternative has technology, maturity, scalability, efficiency, cost_basis, resource_needs, limitations, exact quote and source_ids. Attach a short exact verbatim passage to each available option. Omit unknown claims. Return up to six options.',rr[:10])
+    if items(comparison,'stages'):result['stages']=items(comparison,'stages')
+   except RuntimeError:
+    pass
   routes=[r for r in items(result,'routes') if isinstance(r.get('name'),str) and r['name'].strip()]
   if not routes:routes=fallback_process_options(S.project,rr)
   return {'routes':routes,'stages':items(result,'stages'),'risks':items(result,'risks')}
@@ -595,8 +603,10 @@ elif S.step==3:
    st.dataframe(pd.DataFrame([{'Parameter':k,'Value':v['value'],'Unit':units[k].replace('/unit','/'+S.unit),
                                'Evidence':v['status'],'Basis':v['basis'],'Sources':' | '.join(v.get('links',[]))}
                               for k,v in preview.items()]),hide_index=True)
-   if not draft['adopted'] and st.button('Adopt preliminary screening estimates'):
-    draft['adopted']=True
+   if not draft['adopted']:
+    def approve_screening_draft():
+     S['investment_draft']={**S['investment_draft'],'adopted':True}
+    st.button('Adopt preliminary screening estimates',on_click=approve_screening_draft)
    if draft['adopted']:proposed.update(preview)
  else:direct=dict(proposed)
 
