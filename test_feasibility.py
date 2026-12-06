@@ -52,9 +52,16 @@ def test_location_research_retains_shortlist_without_complete_evidence(monkeypat
  assert result['sites'][0]['lower']>0
  assert all(s['criteria']['Water']['status'] for s in result['sites'])
  assert all(s['economic_parameters']['tariff']['value'] is None for s in result['sites'])
+ duqm=next(s for s in result['sites'] if s['name']=='Special Economic Zone at Duqm')
+ assert duqm['criteria']['Feedstock']['status']=='precedent'
+ assert duqm['economic_parameters']['land_rate']['value']==0.5
+ assert 'nitrogen' in result['feedstock_basis']
  assert ls.alternative_risks(result['sites'][1],result['sites'][0],result['weights'])
  clay=ls.assess('Clay brick manufacturing',24000,'tonne',[])
  assert len(clay['sites'])>=3 and 'Gas' in clay['weights']
+ assert 'Brick-grade clay or shale' in clay['feedstock_basis']
+ assert all(s['criteria']['Feedstock']['status']=='pending' and
+            s['criteria']['Feedstock']['source_ids'] for s in clay['sites'])
  priced=next(x for x in clay['sites'] if x['economic_parameters']['land_rate']['value'])
  ls.apply_plot_area(priced,20000)
  assert priced['economic_parameters']['land']['value']==20000

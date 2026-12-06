@@ -171,7 +171,7 @@ def mass_capacity(quote, product=None):
             scale=1_000 if abbreviated[2].casefold()=='k' else 1_000_000
             return float(abbreviated[1].replace(',',''))*scale
         match=re.search(
-            rf'\b((?:(?:annual|yearly)\s+)?(?:(?:nameplate|production|output)\s+)?capacity)\b'
+            rf'\b((?:(?:annual|yearly)\s+)?(?:(?:nameplate|production|output)\s+)?capacity|production\s+at\s+a\s+rate)\b'
             rf'[^.;0-9]{{0,25}}({NUMBER})\s*(?:metric\s+)?(?:tonnes?|MT|t)\b'
             rf'(?:\s*((?:/|per\s+)(?:yr|year|annum|day|month|week|h|hour)s?\b))?',clause,re.I)
         if not match:
@@ -194,7 +194,8 @@ def capacity_from_excerpt(project, target_unit, records):
     if canonical(target_unit) not in ('tonne','tonnes','t'):
         return None
     def terms(value):
-        return set(re.findall(r'[a-z]{3,}',value.casefold().replace('aluminum','aluminium')))
+        return {w.rstrip('s') if w.endswith('s') and not w.endswith('ss') else w
+                for w in re.findall(r'[a-z]{3,}',value.casefold().replace('aluminum','aluminium'))}
     keywords=terms(project)-{'oman','plant','project','production','manufacture','manufacturing','industrial'}
     if not keywords:
         return None

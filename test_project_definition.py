@@ -35,16 +35,19 @@ def test_blank_capacity_fetches_cited_comparator_without_overwriting_edits(monke
     app.run()
     next(w for w in app.button if w.label=='Research design basis with AI').click().run()
     assert not app.exception
-    next(w for w in app.button if w.label=='Use recommendations for blank fields').click().run()
+    assert any(panel.label=='Design Basis and References' and not panel.proto.expanded for panel in app.expander)
+    assert any('100,000 tonne/year' in item.value for item in app.caption)
     assert app.session_state['definition_capacity'] == 100000.
     assert app.session_state['definition_hours'] == 7500.
+    assert app.session_state['definition_utilization'] == 90.
+    assert app.session_state['definition_budget'] is None
 
 
 def test_case_templates_edit_and_follow_regular_project_flow(monkeypatch):
     import location_screen
 
     calls=[]
-    def assess(project,capacity,unit,sources):
+    def assess(project,capacity,unit,sources,product=''):
         calls.append((project,capacity,unit))
         return {'sites':[],'errors':['No evidence in test stub']}
     monkeypatch.setattr(location_screen,'assess',assess)

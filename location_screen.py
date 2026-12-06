@@ -266,10 +266,18 @@ def fresh_profile(name, url):
         return []
 
 
-def assess(project, capacity, unit, sources):
+def assess(project, capacity, unit, sources, product=''):
     """Discover sites first, then score the information available for each site."""
-    from location_catalog import SITES, OPAZ, MADAYN, HYDROM, CHECKED
-    words=project_signals(project)
+    from location_catalog import SITES, OPAZ, MADAYN, HYDROM, CHECKED, ENV_PERMIT, MADAYN_SERVICES, DUQM_RENT, CLAY_DEPOSITS, CLAY_PROCESS
+    words=project_signals(product or project)
+    green_ammonia='green' in words and 'ammonia' in words
+    fired_clay={'clay','brick'}<=words
+    requirements=(
+        'Electrolytic hydrogen and nitrogen separated from air. Confirm a renewable power supply and a water source suitable for treatment to electrolyzer quality.' if green_ammonia else
+        'Brick-grade clay or shale, and any specified blend additives. Confirm kiln fuel, forming water and clay quality with the supplier.' if fired_clay else
+        'Confirm the specific raw materials and grades once the preliminary production route is defined.')
+    material_query=('electrolytic hydrogen nitrogen air separation' if green_ammonia else
+                    'brick grade clay shale quarry supply' if fired_clay else f'{product or project} raw materials suppliers')
     renewable=bool(words & {'green','hydrogen','electrolysis'})
     gas_screen=bool(words & {'brick','ceramic','kiln','cement','gas'})
     basis='Gas is screened as a potential kiln or fuel input; confirm the final route.' if gas_screen else 'Gas is outside the base screening score until a route specifies gas usage.'
@@ -317,8 +325,10 @@ def assess(project, capacity, unit, sources):
     target=[]
     for _,name,profile,_,_ in ordered:
         host=urlsplit(profile['url']).hostname
-        target.extend([f'{name} {project} feedstock renewable electricity process water supply capacity site:{host}',
+        target.extend([f'{name} {project} {material_query} electricity process water capacity site:{host}',
                        f'{name} annual industrial land rent usufruct environmental permit EIA site:{host}'])
+    target.extend([f'Oman {material_query} industrial source production project',
+                   'Oman industrial environmental permit EIA infrastructure electricity water utility connections Madayn OPAZ'])
     extra,extra_errors=search(target,timeout=14)
     errors.extend(extra_errors)
     supplements=register(extra,sources)
@@ -330,6 +340,31 @@ def assess(project, capacity, unit, sources):
         rows=list({row['id']:row for row in rows}.values())
         # Reuse other verified project excerpts, subject to a site-name check.
         rows+= [row for row in sources if row['id'] not in {x['id'] for x in rows} and site_match(name,row,aliases)]
+        notes=[
+            {'url':ENV_PERMIT,'title':'Oman Environment Authority','text':
+             'Oman publishes an environmental impact assessment requirement for Category A activities. Confirm classification and site-specific safety conditions with the competent authority.',
+             'operator_criterion':'Environment and safety'},
+        ]
+        if 'madayn.om' in profile['url']:
+            for key,text in (
+                    ('Energy','OPAZ describes electricity as a basic service in Madayn estates. Confirm connection voltage, capacity and applicable tariff for this plot.'),
+                    ('Water','OPAZ describes water as a basic service in Madayn estates. Confirm process-water quality, pressure and allocation for this plot.')):
+                notes.append({'url':MADAYN_SERVICES,'title':'OPAZ · Madayn estates','text':text,'operator_criterion':key})
+        if name=='Special Economic Zone at Duqm':
+            notes.append({'url':DUQM_RENT,'title':'SEZAD · Published plot classes','text':
+                          'Published industrial land lease rate: OMR 0.500 per m² per year for heavy industry. Confirm plot classification and contractual rate.',
+                          'land_rate':0.5})
+        if green_ammonia and name=='Special Economic Zone at Duqm':
+            notes.append({'url':profile['precedent'][1],'title':'OPAZ · HYPORT Duqm','text':
+                          'Comparable development plans local hydrogen from desalinated water by electrolysis. Confirm hydrogen balance and nitrogen from air for this proposed plant.',
+                          'operator_criterion':'Feedstock','basis_type':'precedent'})
+        if fired_clay:
+            notes.append({'url':CLAY_DEPOSITS,'title':'Sultan Qaboos University · Clay geology','text':
+                          'Oman has documented clay occurrences. White-clay geology provides a sourcing lead; verify brick-grade clay or shale, quarry licensing, haul distance and delivered cost.'})
+            notes.append({'url':CLAY_PROCESS,'title':'US EPA · Brick and structural clay products','text':
+                          'Brick-grade clay or shale can be blended, shaped, dried and fired. Validate the quarry blend and sequence with material testing.'})
+        notes=register([{**row,'kind':'Published contextual evidence','checked':CHECKED} for row in notes],sources)
+        rows+=notes
         criteria={}
         for key,pattern in LOCATION_PATTERNS.items():
             if key not in weights:
@@ -339,11 +374,16 @@ def assess(project, capacity, unit, sources):
             precedent=next((r for r in rows if r.get('precedent')=='precedent' and (
                 key=='Infrastructure' or key=='Energy' and 'renewable electricity' in r['text'] or
                 key=='Water' and 'desalinated water' in r['text'] or key=='Logistics' and 'Port of' in r['text'])),None)
-            found=next((r for r in rows if not r.get('criterion') and r.get('precedent')!='regional'
-                        and official_source(r['url']) and (r.get('operator_criterion')==key or re.search(pattern,r['text'],re.I))),None)
+            provider=next((r for r in rows if r.get('operator_criterion')==key),None)
+            found=next((r for r in rows if not r.get('criterion') and not r.get('operator_criterion')
+                        and not r.get('precedent') and r.get('kind')!='Published contextual evidence'
+                        and official_source(r['url']) and re.search(pattern,r['text'],re.I)
+                        and (key!='Feedstock' or (green_ammonia and re.search(r'hydrogen.{0,100}(?:supply|electrolys)',r['text'],re.I))
+                             or (fired_clay and re.search(r'(?:clay|shale).{0,100}(?:quarry|supplier|extract|mining|deposit)',r['text'],re.I)))),None)
+            found=found or provider
             ref=exact or precedent or found
             if ref:
-                status='published' if exact else 'precedent' if precedent else 'indicative'
+                status='published' if exact else 'precedent' if precedent or ref.get('basis_type')=='precedent' else 'indicative'
                 score={'published':8,'precedent':6,'indicative':4}[status]
                 # Existing same-product manufacturing is a stronger infrastructure signal.
                 if key=='Infrastructure' and exact and words & project_signals(exact['text']):
@@ -352,7 +392,10 @@ def assess(project, capacity, unit, sources):
                 note=evidence_text if exact else ('Project precedent only. ' if precedent else 'Official source mentions this provision. ')+evidence_text
                 criteria[key]={'status':status,'score':score,'basis':note,'source_ids':[ref['id']]}
             else:
-                criteria[key]={'status':'pending','score':None,'basis':CHECKS[key],'source_ids':[]}
+                context=[r for r in notes if r['url'] in (CLAY_DEPOSITS,CLAY_PROCESS)] if key=='Feedstock' else []
+                detail=' '.join(r['text'] for r in context)
+                criteria[key]={'status':'pending','score':None,'basis':f'{detail} {CHECKS[key]}'.strip(),
+                               'source_ids':[r['id'] for r in context]}
 
         # Give same-project-type evidence a transparent infrastructure advantage.
         precedence=next((r for r in rows if r.get('precedent')=='precedent' and words & project_signals(r['text'])),None)
@@ -370,7 +413,7 @@ def assess(project, capacity, unit, sources):
         site['screening_rank']=i
     return {'sites':sites,'errors':errors,'weights':weights,'gas_basis':basis,
             'directories':[OPAZ,MADAYN,HYDROM],'preferred':sites[0]['name'] if sites else None,
-            'checked':CHECKED}
+            'checked':CHECKED,'feedstock_basis':requirements}
 
 
 def site_economics(profile, rows):
@@ -382,12 +425,12 @@ def site_economics(profile, rows):
             ('infrastructure','OMR','Infrastructure'),('logistics','OMR/tonne','Logistics'),
             ('tax','fraction','Incentives'),('tax_holiday','years','Incentives'),('customs','fraction','Incentives'))
     }
-    for row in rows:
+    for row in sorted(rows,key=lambda r:not bool(r.get('land_rate'))):
         match=RENT_PATTERN.search(row['text']) if official_source(row['url']) else None
-        rate=float(match[1]) if match else (profile.get('land_rate') if row.get('criterion')=='Land' else None)
+        rate=row.get('land_rate') or (float(match[1]) if match else (profile.get('land_rate') if row.get('criterion')=='Land' else None))
         if rate is not None and rate>0:
             parameters['land_rate'].update(value=rate,status='Published industrial base rate',
-                basis='Annual rent per square metre. Confirm plot, eligibility, escalation and additional charges.',source_ids=[row['id']])
+                basis=row['text'] if row.get('land_rate') else 'Annual rent per square metre. Confirm plot, eligibility, escalation and additional charges.',source_ids=[row['id']])
             break
     # Accept a site-linked price only when the excerpt identifies the service and exact unit.
     # Demand charges, indicative incentives, and utility capacity are separate from unit prices.
@@ -414,7 +457,7 @@ def apply_plot_area(site, area):
     cost=site['economic_parameters']['land']
     if area and rate['value'] is not None:
         cost.update(value=area*rate['value'],status='Engineering estimate',
-                    basis=f'{area:,.0f} m² user scenario × {rate["value"]:g} OMR/m²/year base rent. Excludes unquoted charges.',
+                    basis=f'{area:,.0f} m² user scenario × {rate["value"]:g} OMR/m²/year base rent. Excludes unquoted charges. {rate["basis"]}',
                     source_ids=rate['source_ids'])
     else:
         cost.update(value=None,status='Plot or rate required',basis=CHECKS['Land'],source_ids=[])
@@ -433,7 +476,7 @@ def alternative_risks(site, preferred, weights):
         elif selected is None or better is not None and selected<better or key in (
                 'Feedstock','Energy','Water','Land','Logistics','Environment and safety'):
             published=criterion.get('basis') if status in ('published','precedent','indicative') else ''
-            finding=f'Published evidence: {published} ' if published else 'Missing site evidence. '
+            finding=f'Published evidence: {published} ' if published else ('Missing site evidence. '+criterion.get('basis','')+' ' if criterion.get('source_ids') else 'Missing site evidence. ')
             comparison=(f'Preferred site basis: {preferred_row["basis"]} '
                         if better is not None and (selected is None or selected<better) else '')
             gaps.append(f'{key} — {finding}{comparison}{CHECKS[key]}')

@@ -259,7 +259,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.5 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.6 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -334,15 +334,6 @@ if S.step==0:
          'utilization':('Capacity utilization (%)','%',100.),
          'years':('Project lifetime (years)','years',100)}
  old_inputs=prior.get('approved_inputs',{})
- inputs={}
- for key,(label,target,maximum) in fields.items():
-  initial=old_inputs.get(key,{}).get('value')
-  if initial is not None and key=='utilization':initial*=100
-  if key=='years' and initial is not None:initial=int(initial)
-  bound=1 if key=='years' else 0.
-  S.setdefault('definition_'+key,initial)
-  inputs[key]=st.number_input(label,min_value=bound,max_value=maximum,value=None,
-      placeholder='Use AI recommendations or enter a value',key='definition_'+key)
  ready=all(signature[:4])
  manual=mode=='Manual (research off)'
  if st.button('Research design basis with AI',disabled=not ready or manual):
@@ -352,8 +343,11 @@ if S.step==0:
            'techno economic operating hours capacity utilization plant lifetime feasibility assumptions']
    with ThreadPoolExecutor(max_workers=2) as pool:
     results=list(pool.map(lambda topic:collect(subject,extra=topic),topics))
+   from location_catalog import capacity_references
    capacity_rows,operating_rows=[register_evidence(records,errors) for records,errors in results]
-   selected=list({row['id']:row for row in capacity_rows[:7]+operating_rows[:9]}.values())
+   known_rows=register_evidence(capacity_references(subject),[])
+   capacity_rows=capacity_rows+known_rows
+   selected=list({row['id']:row for row in (known_rows+capacity_rows)[:7]+operating_rows[:9]}.values())
    baseline=capacity_from_excerpt(subject,unit,capacity_rows)
    recommendations={}
    if baseline and evidence(baseline):
@@ -361,18 +355,22 @@ if S.step==0:
    try:
     response=hydrate_passages(ask(
       f'For {subject} in the {sector} sector, project {project}, Oman location preference {preferred or "none"}, '
-      f'find preliminary design benchmarks for capacity ({unit}/year), operating hours (hours/year), utilization (percent or fraction), '
+      f'find preliminary design benchmarks for capacity ({unit}/year), scheduled hours before downtime (hours/year), effective annual output as a share of nameplate capacity (percent or fraction), '
       'and project lifetime (years). Return a JSON object keyed by capacity, hours, utilization, years. Each value must be '
       '{value,unit,passage_id,basis}, with basis explaining relevance and any comparator limitations. Require the number and unit in the '
-      'cited passage. Distinguish project lifetime from financing or construction duration, and on-stream utilization from unrelated percentages. '
+      'cited passage. Distinguish project lifetime from financing or construction duration, and effective annual output utilization from unrelated percentages. Hours must be the gross scheduled window before downtime, not net on-stream hours. '
       'Omit unsupported fields. Do not invent numbers, references or links.',selected),selected)
    except RuntimeError as exc:
-    response={};st.caption('AI extraction unavailable. Any available cited screening benchmarks are shown below.')
+    response={}
    for key,target in {'capacity':unit+'/year','hours':'hours/year','utilization':'fraction','years':'years'}.items():
     raw=response.get(key,{})
     match=evidence(raw)
     validated=normalize_observation(raw,target,match)
     if validated and number(validated,key) is not None and str(raw.get('basis','')).strip():
+     value=validated['value']
+     if key=='hours' and (not 1<=value<=8760 or not re.search(r'\b(?:scheduled|calendar|gross|before downtime)\b',raw['quote'],re.I)):continue
+     if key=='utilization' and not 0<value<=1:continue
+     if key=='years' and (not 1<=value<=100 or int(value)!=value):continue
      if key=='capacity' and unit.strip().casefold() in {'t','tonne','tonnes','metric tonnes'}:
       term=next(iter(re.findall(r'[a-z]+',product.casefold())[-1:]),None)
       if mass_capacity(raw['quote'],term)!=validated['value']:continue
@@ -381,32 +379,43 @@ if S.step==0:
      recommendations[key]={**raw,**validated,'status':'Source-linked benchmark — confirm applicability'}
    method_url='https://www.nrel.gov/docs/fy15osti/62402.pdf#page=17'
    for key,value,reason in (
-      ('hours',7884,'NREL Table 1 uses 7,884 on-stream hours in a continuous-process study. Confirm shift schedule and downtime for this plant.'),
-      ('utilization',.90,'NREL Table 1 uses a 90% on-stream basis. This is a preliminary proxy for annual output utilization. Verify demand, operational availability and throughput.'),
+      ('hours',8760,'Continuous-operation scheduling proxy: 7,884 net on-stream hours ÷ 90% availability = 8,760 gross scheduled hours. Edit for the intended shift schedule.'),
+      ('utilization',.90,'NREL Table 1 uses a 90% on-stream basis. Use it once as a proxy for effective annual output utilization. Verify availability, throughput and demand.'),
       ('years',30,'NREL Table 1 models a 30-year plant life. Confirm equipment renewal, land tenure and the investor’s study horizon.')):
     recommendations.setdefault(key,{'value':value,'basis':reason,'status':'Reference screening assumption — approval required',
                                     'links':[method_url]})
    S['definition_recommendations']={'signature':signature,'values':recommendations}
+  for key,item in recommendations.items():
+   if S.get('definition_'+key) is None and prior.get('approved_inputs',{}).get(key,{}).get('value') is None:
+    value=item['value']
+    S['definition_'+key]=int(value) if key=='years' else float(value*(100 if key=='utilization' else 1))
  snapshot=S.get('definition_recommendations',{})
  suggested=snapshot.get('values',{}) if snapshot.get('signature')==signature and not manual else {}
- if suggested:
-  st.markdown('**Recommended design basis**')
-  for key,(label,target,_) in fields.items():
-   item=suggested.get(key)
-   if not item:
-    st.caption('No supported capacity benchmark was found. Enter a preliminary design capacity.')
-    continue
-   displayed=item['value']*(100 if key=='utilization' else 1)
-   st.write(f"{label.replace(' (optional initially)','')}: {displayed:,.4g} {target} · {item['status']}")
-   st.caption(item['basis'])
-   for url in item.get('links') or [row['url'] for row in evidence(item)]:
-    st.markdown(f'[Supporting reference]({url})')
-  def use_recommendations():
-   for key,item in suggested.items():
-    if S.get('definition_'+key) is None:
-     value=item['value']
-     S['definition_'+key]=int(value) if key=='years' else float(value*(100 if key=='utilization' else 1))
-  st.button('Use recommendations for blank fields',on_click=use_recommendations)
+ inputs={}
+ for key,(label,target,maximum) in fields.items():
+  initial=old_inputs.get(key,{}).get('value')
+  if initial is not None and key=='utilization':initial*=100
+  if key=='years' and initial is not None:initial=int(initial)
+  bound=1 if key=='years' else 0.
+  S.setdefault('definition_'+key,initial)
+  inputs[key]=st.number_input(label,min_value=bound,max_value=maximum,value=None,
+      format='%d' if key=='years' else '%.0f' if key=='hours' else '%.2f',
+      placeholder='Research with AI or enter a value',key='definition_'+key)
+ if inputs['capacity']:
+  st.caption(f"Nameplate capacity: {inputs['capacity']:,.2f}".rstrip('0').rstrip('.')+f" {unit}/year")
+ st.caption('Operating hours are scheduled hours before downtime. Utilization is the share of annual nameplate capacity actually produced and already accounts for downtime and reduced throughput. Annual output equals nameplate capacity × utilization.')
+ if not manual:
+  with st.expander('Design Basis and References'):
+   if not suggested:st.caption('Research a design basis to see the source and assumptions for each available benchmark.')
+   for key,(label,target,_) in fields.items():
+    item=suggested.get(key)
+    if not item:continue
+    value=item['value']*(100 if key=='utilization' else 1)
+    display=f"{value:,.3f}".rstrip('0').rstrip('.')
+    st.write(f"{label.replace(' (optional initially)','')}: {display} {target} · {item['status']}")
+    st.caption(item['basis'])
+    for url in dict.fromkeys(item.get('links') or [row['url'] for row in evidence(item)]):
+     st.markdown(f'[Source for {label.replace(" (optional initially)","")}]({url})')
  st.caption('Enter or edit the four design values, then approve. Capacity may be left blank while researching, and is required to start the assessment.')
  if st.button('Approve project definition and continue',type='primary',disabled=not ready or not all(inputs.values())):
   values={**inputs,'utilization':inputs['utilization']/100}
@@ -439,15 +448,15 @@ elif S.step==1:
  if preference:st.caption('Preferred location entered by user: '+preference)
  def locations():
   with st.spinner('Discovering Oman industrial sites and checking their evidence…'):
-   result=assess(S.project,S.capacity,S.unit,S.sources)
+   result=assess(S.project,S.capacity,S.unit,S.sources,product=S.get('project_definition',{}).get('product',''))
    S['location_diagnostics']=result.get('errors',[])
    if not result.get('sites'):raise RuntimeError('No industrial candidates were retrieved.')
    return result
  if not S.get('manual') and st.button('Retry location research'):
-  S.done.pop('locations_v585',None);S['location_attempted']=False;st.rerun()
- result=S.done.get('locations_v585')
+  S.done.pop('locations_v586',None);S['location_attempted']=False;st.rerun()
+ result=S.done.get('locations_v586')
  if result is None and not S.get('location_attempted') and not S.get('manual'):
-  S['location_attempted']=True;result=run_once('locations_v585',locations)
+  S['location_attempted']=True;result=run_once('locations_v586',locations)
  result=result or {};sites=result.get('sites',[])
  locations_state=S.done.setdefault('locations',{})
  locations_state['sites']=sites
@@ -470,6 +479,7 @@ elif S.step==1:
    'Base land rate':f"{x['economic_parameters']['land_rate']['value']:g} OMR/m²/year" if x['economic_parameters']['land_rate']['value'] is not None else 'Quote required',
    } for x in sites]),hide_index=True,width='stretch')
   st.caption('Weighted scores favor documented provisions and relevant precedents. Pending criteria contribute no evidence points and may add up to their full weight once verified. Coverage is the weight with a usable evidence signal.')
+  if result.get('feedstock_basis'):st.caption('Feedstock basis: '+result['feedstock_basis'])
   st.caption('Weights: '+', '.join(f'{key} {weight:.1f}%' for key,weight in weights.items())+'. '+result.get('gas_basis',''))
   high=sorted((k for k,v in preferred['criteria'].items() if v['score'] is not None),
               key=lambda k:preferred['criteria'][k]['score']*weights.get(k,0),reverse=True)[:3]
@@ -491,7 +501,7 @@ elif S.step==1:
      links(refs(value))
     st.markdown('**Location-specific economic basis**')
     for key,row in x['economic_parameters'].items():
-     amount=f"{row['value']:,.4g} {row['unit']}" if row['value'] is not None else row['status']
+     amount=f"{row['value']:,.4f}".rstrip('0').rstrip('.')+f" {row['unit']}" if row['value'] is not None else row['status']
      st.caption(f"{key.replace('_',' ').capitalize()} · {amount}. {row['basis']}")
    for parameter in x['economic_parameters'].values():
     parameter['links']=[row['url'] for row in refs(parameter)]

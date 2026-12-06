@@ -91,3 +91,28 @@ SITES = {
         }, 'land_rate': 1,
     }
 }
+
+
+ENV_PERMIT = 'https://gov.om/en/w/get-environmental-permit-for-activities-category-a-'
+MADAYN_SERVICES = 'https://www.opaz.gov.om/en/zones/industrial-estates-madayn'
+DUQM_RENT = 'https://duqm.gov.om/en/invest/start-your-business/setup-running-cost'
+CLAY_DEPOSITS = 'https://www.squ.edu.om/Portals/4/Docs/Twasul/2016/sep16en.pdf#page=31'
+CLAY_PROCESS = 'https://www.epa.gov/sites/default/files/2020-10/documents/c11s03.pdf'
+AMMONIA_CAPACITY = OPAZ+'/media-center/news/2025/signing-of-land-use-agreement-for-phases-two-and-three-of-acme-green-hydrogen-project-in-duqm'
+BRICK_CAPACITY = ('https://majorprojects.planningportal.nsw.gov.au/prweb/PRRestService/mp/01/'
+                  'getContent?AttachRef=MP10_0014%2120190802T053624.075+GMT#page=8')
+
+
+def capacity_references(project):
+    project = project.casefold()
+    if 'green ammonia' in project:
+        url,title,excerpt = AMMONIA_CAPACITY,'OPAZ · ACME green ammonia project phases',(
+            'Phases two and three of the project will cover an area of 80 square kilometers, with each phase expected '
+            'to produce approximately 71,000 tons of green hydrogen and 400,000 tons of green ammonia annually.')
+    elif 'clay brick' in project:
+        url,title,excerpt = BRICK_CAPACITY,'NSW planning assessment · Boral clay brick works',(
+            'Brick production at a rate of 252,000 tonnes per annum (tpa).')
+    else:
+        return []
+    return [{'url':url,'title':title,'text':excerpt,'checked':CHECKED,
+             'kind':'Published comparator excerpt','topic':'capacity'}]
