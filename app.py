@@ -260,7 +260,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.8 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.9 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -789,9 +789,10 @@ elif S.step==3:
      st.rerun()
  proposed.update(S.done.get('additional_cost_evidence',{}))
  proposed.update(S.done.get('approved_estimates',{}))
- st.caption('Published observations and separately approved references. Preliminary screening estimates appear below.')
  active_units=legacy_units if S.get('case') in cases else units
- table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence')} for k,u in active_units.items()];st.dataframe(pd.DataFrame(table),hide_index=True)
+ table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence')} for k,u in active_units.items()]
+ with st.expander('Research observations by parameter'):
+  st.dataframe(pd.DataFrame(table),hide_index=True)
  missing=[k for k in active_units if k not in proposed]
  lending=next((ref for ref in references if 'lending_benchmark' in ref),None)
  if lending and 'interest' in missing and S.get('case') not in cases:
@@ -940,13 +941,29 @@ elif S.step==3:
    st.button('Adopt preliminary screening estimates',on_click=approve_screening_draft)
  else:direct=dict(proposed)
 
+ from investment_scenario import preliminary_scenario
+ route_basis=S.done.get('engineering',{}).get('selected_route',{})
+ approved_site=S.done.get('locations',{}).get('approved',{})
+ auto_scenario=preliminary_scenario(S.get('project_definition',{}).get('product') or S.project,
+                    route_basis,S.site,S.unit,proposed,references,approved_site) if not S.get('manual') else {}
+ if auto_scenario:
+  st.warning('Preliminary screening basis. Review the installed scope, assumed allocation, utility tariffs, selling-price proxy and financing terms before approval. Offsite infrastructure and contract terms can materially change cost.')
+  scoped={'equipment','installation','construction','engineering','infrastructure','labor','maintenance','overhead'}
+  proposed={**auto_scenario,**proposed,**{k:v for k,v in auto_scenario.items() if k in scoped}}
+  with st.expander('Proposed assumptions and market benchmarks'):
+   st.dataframe(pd.DataFrame([{'Input':k,'Value':v['value'],'Status':v['status'],'Basis':v['basis']}
+                              for k,v in auto_scenario.items()]),hide_index=True)
+  scenario_confirmed=st.checkbox('I approve the preliminary cost and economic assumptions')
+ else:
+  scenario_confirmed=True
+
  if S.get('case') not in cases:
   unresolved=[k for k in active_units if k not in proposed]
   if unresolved:
    st.subheader('Complete remaining inputs')
    st.dataframe(pd.DataFrame([{'Parameter':k,'Unit':active_units[k].replace('unit',S.unit)}
                               for k in unresolved]),hide_index=True)
-  with st.expander('Review or override financial inputs',expanded=bool(S.get('manual') or unresolved)), st.form('manual_financial_basis'):
+  with st.expander('Review or override financial inputs',expanded=bool(S.get('manual'))), st.form('manual_financial_basis'):
    st.caption('Enter your values, then select Apply manual inputs before approval. Overrides are recorded as user-provided assumptions.')
    invalid=[];overrides={}
    for k in sorted(active_units,key=lambda key:key not in unresolved):
@@ -977,7 +994,9 @@ elif S.step==3:
  else:invalid=[]
  applicability_errors=validate_not_applicable(proposed)
  for message in applicability_errors:st.error(message)
- missing=[k for k in active_units if k not in proposed];st.write('Missing evidence:',', '.join(missing) or 'None')
+ missing=[k for k in active_units if k not in proposed]
+ if missing:
+  with st.expander('Unresolved inputs'):st.write(', '.join(missing))
  if missing and st.button('Review economic evidence gaps'):
   S.basis=dict(proposed);S.a={}
   for key in ('recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
@@ -1021,9 +1040,8 @@ elif S.step==3:
     except Exception as exc:st.warning(str(exc))
  from investment_preview import cost_breakdown, installed_benchmarks
  selected_route=S.done.get('engineering',{}).get('selected_route',{})
- st.subheader('Approved project and engineering basis')
- st.caption(f'{S.capacity:,.2f}'.rstrip('0').rstrip('.')+f' {S.unit}/year · {S.site} · {S.route}')
- with st.expander('Imported equipment and engineering quantities'):
+ with st.expander('Imported design basis, equipment and engineering quantities'):
+  st.caption(f'{S.capacity:,.2f}'.rstrip('0').rstrip('.')+f' {S.unit}/year · {S.site} · {S.route}')
   for equipment in selected_route.get('equipment',[]):st.write(str(equipment))
   if selected_route.get('quantities'):
    st.dataframe(pd.DataFrame([{k:q.get(k) for k in ('quantity','value','unit')} for q in selected_route['quantities']]),hide_index=True)
@@ -1043,11 +1061,9 @@ elif S.step==3:
     st.write(f"{volume:,.0f} kWh/year × each published tariff. {tariff_schedule['condition']}")
     st.markdown(f"[Nama Supply tariff schedule]({tariff_schedule['url']})")
  if package:
-  st.subheader('Installed package screening ranges')
-  st.caption('International comparators on a 2025 basis. Scope includes installed equipment. The ranges are separate from the line-item estimate and are never added to bare equipment or civil costs.')
-  st.dataframe(pd.DataFrame([{k:v for k,v in row.items() if k not in ('source','currency_source','basis')}
-                             for row in package]),hide_index=True)
-  with st.expander('Package formulas and references'):
+  with st.expander('Installed package comparators and formulas'):
+   st.caption('Source benchmarks share the installed equipment scope. Keep these rows separate from the capital breakdown.')
+   st.dataframe(pd.DataFrame([{k:v for k,v in row.items() if k not in ('source','currency_source','basis')} for row in package]),hide_index=True)
    for row in package:
     st.write(row['Package']+' · '+row['basis'])
     st.markdown(f"[IEA assumptions]({row['source']}) · [Currency basis]({row['currency_source']})")
@@ -1056,6 +1072,11 @@ elif S.step==3:
    st.dataframe(pd.DataFrame([{'Input':key,**row} for key,row in extraction_trace.items()]),hide_index=True)
  budget=S.get('project_definition',{}).get('budget')
  capital,operating=cost_breakdown(proposed)
+ p=proposed.get('price',{}).get('value')
+ quantity=S.capacity*proposed.get('utilization',{}).get('value',0)
+ if operating['total'] is not None and quantity:
+  st.metric(f'Unit cash production cost (OMR/{S.unit})',f"{operating['total']/quantity:,.2f}")
+ if p is not None:st.metric(f'Estimated selling price (OMR/{S.unit})',f'{p:,.2f}')
  for label,result,unit in [('Total investment required',capital,'OMR'),('Annual operating costs',operating,'OMR/year')]:
   st.subheader(label)
   amount=result['total']
@@ -1067,7 +1088,8 @@ elif S.step==3:
    st.caption(f"Total pending {len(result['pending'])} cost lines.")
   summary=pd.DataFrame([{'Cost line':k,'Amount':f'{v:,.2f}' if v is not None else 'Unresolved','Unit':unit}
                         for k,v in result['lines'].items()])
-  st.dataframe(summary,hide_index=True)
+  with st.expander(label+' · detailed cost lines'):
+   st.dataframe(summary,hide_index=True)
   chart=pd.DataFrame([{'Cost line':k,'Amount':v} for k,v in result['lines'].items() if v is not None and v>0])
   if not chart.empty:st.bar_chart(chart,x='Cost line',y='Amount',horizontal=True)
  if budget is not None:
@@ -1080,10 +1102,15 @@ elif S.step==3:
   for k,v in proposed.items():
    st.write(f"{k} · {v.get('status','')} · {v.get('basis','')}")
    for url in v.get('links',[]):st.markdown(f'[Source]({url})')
- if st.button('Save investment review',disabled=capital['subtotal'] is None and operating['subtotal'] is None and not package):
+ if st.button('Save investment review',disabled=not scenario_confirmed or (capital['subtotal'] is None and operating['subtotal'] is None and not package)):
   S.done['investment_review']={'site':S.site,'capacity':S.capacity,'route':S.route,'inputs':proposed,
                                'capital':capital,'operating':operating,'package_benchmarks':package}
-  st.success('Investment review saved. Unresolved costs remain open.')
+  if not missing and not invalid and not applicability_errors:
+   S.a={k:v['value'] for k,v in proposed.items()};S.basis=dict(proposed)
+   S['manual_inputs']={k:v for k,v in proposed.items() if str(v.get('status','')).startswith('User scenario')}
+   for key in ('recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+  st.success('Investment review saved. Approved inputs are ready for Economic Assessment.' if not missing and not invalid and not applicability_errors
+             else 'Investment review saved. Unresolved costs remain open.')
  with st.expander('Optional depreciation assumption'):
   depreciation=st.number_input('Straight-line depreciation life (years)',min_value=1,max_value=100,
        value=int(S.basis['depreciation_years']['value']) if 'depreciation_years' in S.basis else None)
@@ -1100,7 +1127,7 @@ elif S.step==3:
     rows,_=stress(candidate,.20,bounds)
     st.dataframe(pd.DataFrame(rows)[['Scenario',NPV,'Annual output','Annual revenue (OMR)']],hide_index=True)
    except (ValueError,OverflowError) as exc:st.warning(str(exc))
- if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing or invalid or applicability_errors)):
+ if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing or invalid or applicability_errors or not scenario_confirmed)):
   try:
    approved=cached('stage',['approved_investment',S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,proposed],lambda:proposed)
    candidate={k:v['value'] for k,v in approved.items()};calculate(candidate);S.a=candidate;S.basis=approved
