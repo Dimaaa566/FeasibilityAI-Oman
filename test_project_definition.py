@@ -73,6 +73,9 @@ def test_case_templates_edit_and_follow_regular_project_flow(monkeypatch):
         assert app.session_state['step']==1
         assert app.session_state['case']=='Automatic with manual overrides'
         assert app.session_state['project_definition']['starting_template']==name
+        next(b for b in app.button if b.label=='Approve preliminary commercial basis').click().run()
+        assert not app.exception
+        assert app.session_state['step']==2
         assert calls[-1]==(name+' study',12000.,'tonne')
 
 
