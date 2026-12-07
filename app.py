@@ -14,7 +14,7 @@ from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable
 from cache_store import cached
 st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
 S=st.session_state
-steps=['Project definition','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Sensitivity & risk','Final decision']
+steps=['Project definition','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Market & product utilization','Sensitivity & risk','Final decision']
 root=Path(__file__).parent
 cases={}  # Live assessments start with an empty project basis.
 units={'capacity':'units/year','utilization':'fraction','hours':'hours/year','years':'years','equipment':'OMR','installation':'OMR','construction':'OMR','infrastructure':'OMR','working_capital':'OMR','contingency':'fraction','import_share':'fraction','raw':'OMR/unit','logistics':'OMR/unit','other':'OMR/unit','energy':'kWh/unit','tariff':'OMR/kWh','water':'m3/unit','water_price':'OMR/m3','gas':'m3/unit','gas_price':'OMR/m3','labor':'OMR/year','maintenance':'OMR/year','land':'OMR/year','overhead':'OMR/year','price':'OMR/unit','byproduct':'OMR/unit','customs':'fraction','vat':'fraction','vat_recovery':'fraction','tax':'fraction','tax_holiday':'years','debt_share':'fraction','interest':'fraction','loan_years':'years','discount':'fraction'}
@@ -31,7 +31,12 @@ def count_ai(event):
 
 observe_calls(count_ai)
 
-def go(i): S.step=i;st.rerun()
+def go(i):
+ if i<=4 and S.get('market_plant_baseline') is not None:
+  S.a=S.pop('market_plant_baseline')
+  S.basis=S.pop('market_plant_basis',S.basis)
+  for k in ('selected_market','market_comparisons','market_matrix','scenarios','sensitivity','sensitivity_thresholds','risk_register'):S.done.pop(k,None)
+ S.step=i;st.rerun()
 def register_evidence(records, errors):
  known={(r['url'],r['text']):r for r in S.sources}
  for record in records:
@@ -259,9 +264,10 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
+ S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.9.2 evidence assessment')
-st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V6.0 development assessment')
+st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
  st.header('Assessment progress')
  for i,name in enumerate(steps):st.write(('✓ ' if i<S.step else '→ ' if i==S.step else '○ ')+name)
@@ -773,7 +779,7 @@ elif S.step==3:
   with st.expander('Published project-wide investment comparisons'):
    st.caption('Use these comparisons to check scope and order of magnitude. They are separate from approved financial inputs.')
    st.dataframe(pd.DataFrame(benchmarks),hide_index=True)
- if 'price' not in proposed and 'price' not in S.done.get('additional_cost_evidence',{}) and S.get('case') not in cases:
+ if False: # Legacy trade-price adoption disabled in MSP-first workflow.
   comparisons=export_price_comparisons(S.project,S.unit,S.sources,hs_codes)
   if comparisons:
    with st.expander('Public export prices for comparison'):
@@ -787,6 +793,9 @@ elif S.step==3:
      st.rerun()
  proposed.update(S.done.get('additional_cost_evidence',{}))
  proposed.update(S.done.get('approved_estimates',{}))
+ # A zero revenue placeholder is not a market price or a missing cost.
+ if S.get('case') not in cases:
+  proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only; select a researched market scenario in stage 6.','links':[]}
  active_units=legacy_units if S.get('case') in cases else units
  table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence')} for k,u in active_units.items()]
  with st.expander('Research observations by parameter'):
@@ -823,7 +832,7 @@ elif S.step==3:
   seed=dict(previous.get('seed',{}))
   market=export_price_comparisons(S.project,S.unit,S.sources,hs_codes)
   if 'price' in missing and len(market)==1:
-   seed['price']={**market[0]}
+   pass # Trade values remain comparators only.
   if 'interest' in missing and lending:
    seed['interest']={'value':lending['lending_benchmark']['rate'],
                     'status':'Engineering estimate — market lending proxy',
@@ -895,7 +904,7 @@ elif S.step==3:
     from research import trade_report_excerpts
     trade_rows=register_evidence(trade_report_excerpts(payload['trade_hs']),[])
     offers=export_price_comparisons(S.project,S.unit,trade_rows)
-    if len(offers)==1:state['seed']['price']=offers[0]
+    # Trade values remain comparators only.
    for key in keys:
     state['trace'].setdefault(key,{}).update({'batch':batch,'sources_considered':[row['id'] for row in excerpts],
       'interpretation':'Operand recipe' if key in equations else 'Input supplied' if key in state['recipes'] or key in state['seed'] else 'Batch returned no applicable numerical input'})
@@ -990,6 +999,8 @@ elif S.step==3:
    else:proposed.update(overrides)
    if invalid:st.error('Invalid numeric inputs: '+', '.join(invalid))
  else:invalid=[]
+ if S.get('case') not in cases:
+  proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only; not a commercial selling price.','links':[]}
  applicability_errors=validate_not_applicable(proposed)
  for message in applicability_errors:st.error(message)
  missing=[k for k in active_units if k not in proposed]
@@ -1160,7 +1171,7 @@ elif S.step==4:
    st.write(f"{item['label']} · {item['value']:,.2f} OMR/{S.unit} · trade unit value")
    st.caption(item['basis'])
    for url in item['links']:st.markdown(f'[Trade source]({url})')
-   if reviewed and st.button('Approve this trade price',key='adopt_market_'+item['label']):
+   if reviewed and st.button('Use trade value as hypothetical scenario',key='adopt_market_'+item['label']):
     S.a={**reviewed,'price':item['value']}
     S.basis={**S.basis,'price':item}
     for key in ('scenarios','sensitivity','recommendations','alternatives'):S.done.pop(key,None)
@@ -1170,18 +1181,23 @@ elif S.step==4:
  if approved_economic:
   import hashlib
   fingerprint=hashlib.sha256(repr(sorted(approved_economic.items())).encode()).hexdigest()[:12]
-  draft_key='economic_draft_'+fingerprint
+  draft_key='economic_draft_'+str(S.project)+'_'+fingerprint
   revision=S.get(draft_key+'_revision',0)
   if st.button('Reset economic edits'):
-   S[draft_key+'_revision']=revision+1;st.rerun()
-  reviewed=dict(approved_economic)
+   S.pop(draft_key+'_seed',None);S[draft_key+'_revision']=revision+1;st.rerun()
+  seed=S.get(draft_key+'_seed',approved_economic)
+  if S.get(draft_key+'_undo') is not None and st.button('Undo last improvement'):
+   S[draft_key+'_seed']=S.pop(draft_key+'_undo');S[draft_key+'_revision']=revision+1;st.rerun()
+  reviewed=dict(seed)
   st.subheader('Live economic assumptions')
   st.caption('MARR is the approved project discount rate, not the loan interest rate. Edits are hypothetical until approved. Capacity changes hold installed scope fixed; revisit engineering for resizing.')
-  reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(approved_economic['discount']*100),key=f'{draft_key}_{revision}_marr')/100
+  reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(seed['discount']*100),key=f'{draft_key}_{revision}_marr')/100
   st.caption(S.basis.get('discount',{}).get('basis','Inherited screening assumption; confirm investor hurdle rate.'))
-  with st.expander('Edit all independent financial and operating inputs',expanded=True):
-   for key,value in approved_economic.items():
-    if key=='discount':continue
+
+  reviewed['price']=st.number_input('Market selling price scenario · OMR/'+S.unit,min_value=0.,value=float(seed['price']),key=f'{draft_key}_{revision}_price')
+  with st.expander('Edit all independent financial and operating inputs',expanded=False):
+   for key,value in seed.items():
+    if key in ('discount','price'):continue
     unit=units.get(key,'OMR' if key in ('engineering','land_capital') else 'years' if key=='depreciation_years' else 'input units')
     label=key.replace('_',' ').capitalize()+' · '+('%' if unit=='fraction' else unit)
     widget=f'{draft_key}_{revision}_{key}'
@@ -1195,11 +1211,13 @@ elif S.step==4:
    st.caption('Unapproved scenario · results below update automatically.')
  m,rows=metrics(reviewed)
  if m:
+  st.metric('Minimum selling price at current MARR',f"{m['MSP, NPV=0 (OMR/unit)']:,.2f} OMR/{S.unit}")
   def formatted(value,decimals=0):
    return 'Unreached' if value is None else f'{value:,.{decimals}f}'
   p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
-  message=f"Project NPV is OMR {p:,.0f}. Approved selling-price basis is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
-  if p<0:st.error('Preliminary verdict · Economically unfavorable under approved inputs. '+message)
+  message=f"Project NPV is OMR {p:,.0f}. Current selling-price scenario is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
+  if price==0:st.info('Market price pending. NPV at zero revenue is not a commercial feasibility verdict. Use the MSP to screen market alternatives.')
+  elif p<0:st.error('Preliminary verdict · Economically unfavorable under current inputs. '+message)
   else:st.success('Preliminary verdict · Nonnegative project NPV under approved inputs. '+message)
   for group in [
    [('Project NPV · OMR','NPV, project (OMR)',0),('Project IRR · %','IRR, project (%)',2),('Year 1 project ROI · %','ROI, year 1 project (%)',2)],
@@ -1216,9 +1234,12 @@ elif S.step==4:
    try:
     trial=varied(reviewed,DRIVERS[driver],change)
     outcome=calculate(trial)[0]['NPV, project (OMR)']
-    options.append({'Scenario':label,'NPV (OMR)':outcome,'NPV improvement (OMR)':outcome-p,'Meets MARR':outcome>=0})
+    if outcome>p:options.append({'Scenario':label,'NPV (OMR)':outcome,'NPV improvement (OMR)':outcome-p,'Meets MARR':outcome>=0,'trial':trial})
    except (ValueError,OverflowError):pass
-  st.dataframe(pd.DataFrame(sorted(options,key=lambda x:-x['NPV improvement (OMR)'])),hide_index=True)
+  for i,option in enumerate(sorted(options,key=lambda x:-x['NPV improvement (OMR)'])):
+   left,right=st.columns([4,1]);left.write(f"{option['Scenario']} · ΔNPV {option['NPV improvement (OMR)']:,.0f} OMR")
+   if right.button('Apply',key=f'{draft_key}_{revision}_apply_{i}'):
+    S[draft_key+'_undo']=dict(reviewed);S[draft_key+'_seed']=option['trial'];S[draft_key+'_revision']=revision+1;st.rerun()
   st.caption('Illustrative independent scenarios, not verified offers. Reassess location and technology in their respective stages before adopting revised cost or performance inputs.')
   st.write(f'Zero-NPV selling price: {msp:,.2f} OMR/{S.unit}.')
   st.write(f"Full project NPV: {p:,.2f} OMR")
@@ -1249,8 +1270,89 @@ elif S.step==4:
   gaps=[{'Input':key,'Unit':unit} for key,unit in units.items() if key not in S.basis]
   if gaps:
    with st.expander('Unresolved economic inputs'):st.dataframe(pd.DataFrame(gaps),hide_index=True)
- if st.button('Continue to sensitivity & risk',type='primary',disabled=not m or reviewed!=S.a):go(5)
+ if st.button('Continue to market optimization',type='primary',disabled=not m or reviewed!=S.a):go(5)
 elif S.step==5:
+ st.subheader('Market & product utilization optimization')
+ st.caption('Discover applications using live evidence. Compare incremental infrastructure and operating costs against the same approved plant scope.')
+ base=dict(S.get('market_plant_baseline',S.a))
+ if base:
+  plant_metrics,_=metrics({**base,'price':0})
+  if plant_metrics:st.metric('Plant minimum selling price · OMR/'+S.unit,f"{plant_metrics['MSP, NPV=0 (OMR/unit)']:,.2f}")
+  if st.button('Discover markets and product applications'):
+   try:
+    rr=research('domestic export end use applications buyers offtake market demand product selling price infrastructure logistics certification')
+    result=ask('Identify distinct commercially relevant applications and markets for '+S.project+'. Return options array with name, destination, infrastructure, advantages, disadvantages, basis, quote, source_ids. Do not invent costs or prices. Include infrastructure ownership and delivery basis.',rr)
+    S.done['market_options']=[x for x in items(result,'options') if evidence(x)]
+   except Exception as exc:st.error(str(exc))
+  options=S.done.get('market_options',[])
+  criteria={'Demand':20,'Commercial readiness':15,'Infrastructure readiness':15,'Safety and regulation':10,'Offtake stability':10,'Economic profitability':30}
+  with st.expander('Optimization weights'):
+   weights={k:st.number_input(k+' weight',0,100,v,key='market_weight_'+k) for k,v in criteria.items()}
+  comparisons=[]
+  matrix=[]
+  for i,opt in enumerate(options):
+   with st.expander(str(opt.get('name','Market option'))):
+    for field in ('destination','infrastructure','advantages','disadvantages','basis'):st.write(field.capitalize(),opt.get(field))
+    links(evidence(opt))
+    if st.button('Research this application and its costs',key=f'mkt_research_{i}'):
+     try:
+      rr=research(str(opt.get('name'))+' '+str(opt.get('destination'))+' '+S.site+' actual offtake selling price incremental infrastructure capital operating cost market demand')
+      prompt='For '+S.project+' at '+str(base.get('capacity'))+' '+S.unit+'/year, assess '+str(opt.get('name'))+'. Return fields price, cap, op, unitcost, demand each as object value, unit, basis, quote, source_ids. Only explicit comparable OMR per product unit, OMR incremental installed capital, OMR/year fixed costs, OMR/unit variable costs and addressable annual demand in project units/year respectively; null if unavailable. Do not use production cost as price or conventional product as certified green price. Do not assume zero. Return scores object with Demand, Commercial readiness, Infrastructure readiness, Safety and regulation, Offtake stability; each object value 0 to 10, basis, quote, source_ids. Higher is better; null if unsupported.'
+      data=ask(prompt,rr)
+      S.done.setdefault('market_research',{})[str(opt.get('name'))]=data
+     except Exception as exc:st.error(str(exc))
+    data=S.done.get('market_research',{}).get(str(opt.get('name')),{})
+    def market_value(field):
+     item=data.get(field)
+     if not isinstance(item,dict) or not evidence(item):return None
+     v=item.get('value')
+     expected={'price':'OMR/'+S.unit,'cap':'OMR','op':'OMR/year','unitcost':'OMR/'+S.unit,'demand':S.unit+'/year'}[field]
+     if item.get('unit')!=expected or isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<0:return None
+     st.caption(field+' · '+str(item.get('basis','')));links(evidence(item))
+     return float(v)
+    defaults={k:market_value(k) for k in ('price','cap','op','unitcost','demand')}
+    st.caption('Enter verified or explicitly hypothetical incremental costs; zero must be confirmed. Same product and output basis only.')
+    price=st.number_input('Net selling price (OMR/'+S.unit+')',min_value=0.,value=defaults['price'],key=f'mkt_price_{i}')
+    cap=st.number_input('Additional installed capital (OMR)',min_value=0.,value=defaults['cap'],key=f'mkt_cap_{i}')
+    op=st.number_input('Additional annual fixed OPEX (OMR)',min_value=0.,value=defaults['op'],key=f'mkt_op_{i}')
+    unitcost=st.number_input('Additional variable cost (OMR/'+S.unit+')',min_value=0.,value=defaults['unitcost'],key=f'mkt_var_{i}')
+    demand=st.number_input('Addressable annual sales volume ('+S.unit+'/year)',min_value=0.,value=defaults['demand'],key=f'mkt_demand_{i}')
+    confirmed=st.checkbox('Confirm scope, price, demand and cost basis for this scenario',key=f'mkt_confirm_{i}')
+    if confirmed and all(v is not None for v in (price,cap,op,unitcost,demand)) and demand>0:
+     trial={**base,'utilization':min(base['utilization'],demand/base['capacity']),'price':price,'infrastructure':base['infrastructure']+cap,'overhead':base['overhead']+op,'other':base['other']+unitcost}
+     mm=calculate(trial)[0]
+     scores={}
+     for criterion in criteria:
+      if criterion=='Economic profitability':
+       scores[criterion]=10 if mm['NPV, project (OMR)']>=0 else 0
+       continue
+      item=data.get('scores',{}).get(criterion,{})
+      v=item.get('value') if isinstance(item,dict) else None
+      scores[criterion]=float(v) if isinstance(v,(int,float)) and not isinstance(v,bool) and 0<=v<=10 and evidence(item) else None
+      if scores[criterion] is not None:st.caption(criterion+' · '+str(item.get('basis','')));links(evidence(item))
+     score=sum(weights[k]*scores[k] for k in criteria if weights[k]>0)/sum(weights.values()) if sum(weights.values()) and all(scores[k] is not None for k in criteria if weights[k]>0) else None
+     matrix.append({'Application':opt.get('name'),**scores,'Weighted score /10':score})
+     comparisons.append({'Application':opt.get('name'),'Additional CAPEX':cap,'Additional fixed OPEX':op,'Additional unit OPEX':unitcost,'Addressable demand':demand,'Selling price':price,**mm})
+     if st.button('Apply this market scenario',key=f'mkt_apply_{i}'):
+      S.setdefault('market_plant_basis',dict(S.basis));S.market_plant_baseline=base;S.a=trial
+      S.basis={**S.market_plant_basis,**{k:{'value':v,'status':'User scenario assumption','basis':'Approved incremental market scenario: '+str(opt.get('name')),'links':[]} for k,v in trial.items() if v!=base.get(k)}}
+      S.done['selected_market']=opt
+      for k in ('scenarios','sensitivity','sensitivity_thresholds','risk_register'):S.done.pop(k,None)
+      st.success('Market scenario applied.')
+  if matrix:
+   st.caption('Scores are evidence-linked screening judgments; economic profitability is 10 for nonnegative NPV, otherwise 0. Missing evidence prevents ranking.')
+   st.dataframe(pd.DataFrame(matrix).sort_values('Weighted score /10',ascending=False),hide_index=True)
+   eligible=[r for r in matrix if r['Weighted score /10'] is not None and r['Economic profitability']==10]
+   if eligible:st.success('Highest scored economically viable scenario: '+str(max(eligible,key=lambda r:r['Weighted score /10'])['Application']))
+   else:st.warning('No fully scored economically viable market scenario established.')
+   S.done['market_matrix']=matrix
+  if comparisons:
+   st.dataframe(pd.DataFrame(comparisons)[['Application','Additional CAPEX','Additional fixed OPEX','Additional unit OPEX','Addressable demand','Annual output','Selling price','MSP, NPV=0 (OMR/unit)','NPV, project (OMR)','IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)']],hide_index=True)
+   S.done['market_comparisons']=comparisons
+  if S.done.get('selected_market'):st.write('Selected market:',S.done['selected_market'].get('name'))
+  st.caption('Sales volume is capped at addressable demand; the model assumes production can be reduced accordingly with installed capital and fixed costs unchanged. Unverified inputs are not scored. Downstream conversion to a different product requires a separate engineering basis.')
+ if st.button('Continue to sensitivity & risk',type='primary',disabled=not bool(S.done.get('selected_market'))):go(6)
+elif S.step==6:
  from sensitivity import DRIVERS, assess_sensitivity, economic_thresholds, risk_register
  import altair as alt
  m,_=metrics(S.a)
@@ -1317,7 +1419,7 @@ elif S.step==5:
   S.done.update(scenarios=sc,sensitivity=sens,sensitivity_thresholds=limits,risk_register=risks)
  else:
   st.warning('Sensitivity analysis requires a complete approved economic baseline.')
- if st.button('Continue to final decision',type='primary'):go(6)
+ if st.button('Continue to final decision',type='primary'):go(7)
 else:
  m,rows=metrics(S.a);show(m)
  def recommendations():
@@ -1358,7 +1460,7 @@ else:
   st.subheader(r['site'])
   if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
   else:st.caption('Missing: '+', '.join(r.get('missing',[])))
- report={'project':S.project,'project_definition':S.get('project_definition',{}),'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'project_definition':S.get('project_definition',{}),'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'market_matrix':S.done.get('market_matrix'),'market_assessment':S.done.get('market_comparisons'),'selected_market':S.done.get('selected_market'),'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)
