@@ -261,7 +261,7 @@ def show(m):
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
 st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V6.0 development assessment')
-st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
+st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
  st.header('Assessment progress')
  for i,name in enumerate(steps):st.write(('✓ ' if i<S.step else '→ ' if i==S.step else '○ ')+name)
@@ -1170,18 +1170,23 @@ elif S.step==4:
  if approved_economic:
   import hashlib
   fingerprint=hashlib.sha256(repr(sorted(approved_economic.items())).encode()).hexdigest()[:12]
-  draft_key='economic_draft_'+fingerprint
+  draft_key='economic_draft_'+str(S.project)+'_'+fingerprint
   revision=S.get(draft_key+'_revision',0)
   if st.button('Reset economic edits'):
-   S[draft_key+'_revision']=revision+1;st.rerun()
-  reviewed=dict(approved_economic)
+   S.pop(draft_key+'_seed',None);S[draft_key+'_revision']=revision+1;st.rerun()
+  seed=S.get(draft_key+'_seed',approved_economic)
+  if S.get(draft_key+'_undo') is not None and st.button('Undo last improvement'):
+   S[draft_key+'_seed']=S.pop(draft_key+'_undo');S[draft_key+'_revision']=revision+1;st.rerun()
+  reviewed=dict(seed)
   st.subheader('Live economic assumptions')
   st.caption('MARR is the approved project discount rate, not the loan interest rate. Edits are hypothetical until approved. Capacity changes hold installed scope fixed; revisit engineering for resizing.')
-  reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(approved_economic['discount']*100),key=f'{draft_key}_{revision}_marr')/100
+  reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(seed['discount']*100),key=f'{draft_key}_{revision}_marr')/100
   st.caption(S.basis.get('discount',{}).get('basis','Inherited screening assumption; confirm investor hurdle rate.'))
+  st.metric('Minimum selling price at current MARR',f"{calculate({**reviewed,'price':0})[0]['MSP, NPV=0 (OMR/unit)']:,.2f} OMR/{S.unit}")
+  reviewed['price']=st.number_input('Market selling price scenario · OMR/'+S.unit,min_value=0.,value=float(seed['price']),key=f'{draft_key}_{revision}_price')
   with st.expander('Edit all independent financial and operating inputs',expanded=False):
-   for key,value in approved_economic.items():
-    if key=='discount':continue
+   for key,value in seed.items():
+    if key in ('discount','price'):continue
     unit=units.get(key,'OMR' if key in ('engineering','land_capital') else 'years' if key=='depreciation_years' else 'input units')
     label=key.replace('_',' ').capitalize()+' · '+('%' if unit=='fraction' else unit)
     widget=f'{draft_key}_{revision}_{key}'
@@ -1216,9 +1221,12 @@ elif S.step==4:
    try:
     trial=varied(reviewed,DRIVERS[driver],change)
     outcome=calculate(trial)[0]['NPV, project (OMR)']
-    options.append({'Scenario':label,'NPV (OMR)':outcome,'NPV improvement (OMR)':outcome-p,'Meets MARR':outcome>=0})
+    if outcome>p:options.append({'Scenario':label,'NPV (OMR)':outcome,'NPV improvement (OMR)':outcome-p,'Meets MARR':outcome>=0,'trial':trial})
    except (ValueError,OverflowError):pass
-  st.dataframe(pd.DataFrame(sorted(options,key=lambda x:-x['NPV improvement (OMR)'])),hide_index=True)
+  for i,option in enumerate(sorted(options,key=lambda x:-x['NPV improvement (OMR)'])):
+   left,right=st.columns([4,1]);left.write(f"{option['Scenario']} · ΔNPV {option['NPV improvement (OMR)']:,.0f} OMR")
+   if right.button('Apply',key=f'{draft_key}_{revision}_apply_{i}'):
+    S[draft_key+'_undo']=dict(reviewed);S[draft_key+'_seed']=option['trial'];S[draft_key+'_revision']=revision+1;st.rerun()
   st.caption('Illustrative independent scenarios, not verified offers. Reassess location and technology in their respective stages before adopting revised cost or performance inputs.')
   st.write(f'Zero-NPV selling price: {msp:,.2f} OMR/{S.unit}.')
   st.write(f"Full project NPV: {p:,.2f} OMR")
