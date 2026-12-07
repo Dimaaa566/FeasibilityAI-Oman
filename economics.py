@@ -59,12 +59,12 @@ def cashflow_timeline(metrics, rows):
     return timeline
 
 
-def published_validation():
+def published_validation(initial=25000, savings=8000, salvage=5000, years=5, marr=.20, references=(934.29,21.58,2324.80)):
     """Sullivan et al., Engineering Economy 16e, examples 5-1 and 5-13; USD throughout."""
     a=dict.fromkeys(('equipment installation construction infrastructure working_capital contingency import_share raw logistics other energy tariff water water_price gas gas_price labor maintenance land overhead price byproduct customs vat vat_recovery tax tax_holiday debt_share interest loan_years discount capacity utilization hours years').split(),0)
-    a.update(equipment=25000,price=8000,capacity=1,utilization=1,hours=1,years=5,discount=.20,terminal_net_salvage=5000)
+    a.update(equipment=initial,price=savings,capacity=1,utilization=1,hours=1,years=years,discount=marr,terminal_net_salvage=salvage)
     m,rows=calculate(a)
     results=[]
-    for label,actual,reference in [('Present worth (USD)',m['NPV, project (OMR)'],934.29),('IRR (%)',m['IRR, project (%)'],21.58),('Future worth (USD)',m['NPV, project (OMR)']*1.2**5,2324.80)]:
-        results.append({'Indicator':label,'Published':reference,'Calculated':actual,'Deviation (%)':100*(actual-reference)/reference,'Pass':abs(actual-reference)<=.02})
+    for label,actual,reference in [('Present worth (USD)',m['NPV, project (OMR)'],references[0]),('IRR (%)',m['IRR, project (%)'],references[1]),('Future worth (USD)',m['NPV, project (OMR)']*(1+marr)**years,references[2])]:
+        results.append({'Indicator':label,'Published':reference,'Calculated':actual,'Deviation (%)':100*(actual-reference)/abs(reference) if actual is not None and reference else None,'Pass':actual is not None and abs(actual-reference)<=.02})
     return results

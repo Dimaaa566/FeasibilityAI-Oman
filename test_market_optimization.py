@@ -18,3 +18,37 @@ def test_incremental_market_costs_increase_msp():
     assert after['MSP, NPV=0 (OMR/unit)']>before['MSP, NPV=0 (OMR/unit)']
     assert after['NPV, project (OMR)']<before['NPV, project (OMR)']
     assert calculate(base)[0]==before
+
+def test_editable_validation_recalculates_independent_example():
+    from economics import published_validation
+    rows=published_validation(1000,600,0,2,0,(200,13.0662386,200))
+    assert rows[0]['Calculated']==pytest.approx(200)
+    assert rows[2]['Calculated']==pytest.approx(200)
+    assert rows[0]['Pass'] and rows[2]['Pass']
+    assert published_validation()[0]['Calculated']==pytest.approx(934.29,abs=.02)
+
+def test_market_manual_scenario_ui():
+    from streamlit.testing.v1 import AppTest
+    from pathlib import Path
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
+    state=app.session_state
+    state['step']=5
+    state['project']='Market interaction test'
+    state['unit']='tonne'
+    state['site']='Duqm'
+    state['a']=fixture()
+    state['done']={}
+    app.run(timeout=15)
+    assert not list(app.exception)
+    next(w for w in app.text_input if w.label=='Market or product application').set_value('Hypothetical export')
+    next(w for w in app.button if w.label=='Add hypothetical market').click().run(timeout=15)
+    assert not list(app.exception)
+    assert state['done']['market_options'][0]['name']=='Hypothetical export'
+    for prefix,value in [('Net selling price',100),('Additional installed capital',0),('Additional annual fixed OPEX',0),('Additional variable cost',0),('Addressable annual sales volume',10)]:
+        next(w for w in app.number_input if w.label.startswith(prefix)).set_value(value)
+    next(w for w in app.checkbox if w.label.startswith('Confirm scope')).check().run(timeout=15)
+    assert not list(app.exception)
+    next(w for w in app.button if w.label=='Apply this market scenario').click().run(timeout=15)
+    assert not list(app.exception)
+    assert state['a']['price']==100
+    assert state['a']['capacity']*state['a']['utilization']<=10.000001
