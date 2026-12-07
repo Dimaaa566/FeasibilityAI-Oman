@@ -32,7 +32,7 @@ def test_market_manual_scenario_ui():
     from pathlib import Path
     app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
     state=app.session_state
-    state['step']=5
+    state['step']=6
     state['project']='Market interaction test'
     state['unit']='tonne'
     state['site']='Duqm'
@@ -52,3 +52,22 @@ def test_market_manual_scenario_ui():
     assert not list(app.exception)
     assert state['a']['price']==100
     assert state['a']['capacity']*state['a']['utilization']<=10.000001
+
+def test_exact_optimizer_reaches_threshold_without_mutating_base():
+    from feasibility_optimizer import optimize
+    base={**fixture(),'price':1}
+    before=dict(base)
+    results=optimize(base)
+    exact=next(r for r in results if r['mode']=='Exact selling price')
+    assert exact['npv']>=-1e-6
+    assert base==before
+    assert exact['inputs']['discount']==base['discount']
+
+def test_location_comparison_marks_missing_evidence():
+    from location_economics import compare_locations
+    base=fixture()
+    sites=[{'name':'Alternative','economic_parameters':{'land':{'value':0,'unit':'OMR/year','links':['https://example.org/test']}}}]
+    row=compare_locations(base,sites,'Current','tonne')[0]
+    assert row['Missing inputs']
+    assert 'Partial' in row['Status']
+    assert row['Screening NPV (OMR)']==pytest.approx(calculate({**base,'land':0})[0]['NPV, project (OMR)'])
