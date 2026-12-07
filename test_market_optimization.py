@@ -95,5 +95,6 @@ def test_simple_early_market_recommendation_and_apply():
     next(b for b in app.button if b.label=='Use AI recommended market').click().run()
     assert not list(app.exception)
     assert not list(app.dataframe)
-    assert app.selectbox(key='early_channel').value=='Export'
-    assert 'Storage' in app.text_area(key='early_scope').value
+    assert app.selectbox(key='early_route').value=='Export test'
+    assert not list(app.text_area)
+    assert any(b.label=='Suggested by AI' for b in app.button)
