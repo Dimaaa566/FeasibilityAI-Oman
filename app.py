@@ -260,7 +260,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.9.0 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.9.1 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -1202,31 +1202,72 @@ elif S.step==4:
    with st.expander('Unresolved economic inputs'):st.dataframe(pd.DataFrame(gaps),hide_index=True)
  if st.button('Continue to sensitivity & risk',type='primary'):go(5)
 elif S.step==5:
- m,_=metrics(S.a);sc=[]
+ from sensitivity import DRIVERS, assess_sensitivity, economic_thresholds, risk_register
+ import altair as alt
+ m,_=metrics(S.a)
  if m:
-  spread=st.slider('Illustrative stress variation (%)',5,40,20)/100
-  bounds={key:(row['low'],row['high']) for key,row in S.basis.items() if 'low' in row and 'high' in row}
-  sc,sens=stress(S.a,spread,bounds)
-  if bounds:st.caption('Combined scenarios use the approved input bounds. The slider controls the separate one-at-a-time tornado test.')
-  st.dataframe(pd.DataFrame(sc),hide_index=True)
+  base=dict(S.a)
+  st.caption(f'{S.project} · {S.site} · approved economic baseline')
+  shock=st.slider('Default input variation (%)',1,50,20)
+  ranges={label:(-shock,shock) for label in DRIVERS}
+  combined={'Pessimistic':{'Selling price':-shock,'Total capital scope':shock,'Cash OPEX':shock,'Utilization':-shock},
+            'Optimistic':{'Selling price':shock,'Total capital scope':-shock,'Cash OPEX':-shock,'Utilization':shock}}
+  with st.expander('Editable scenario assumptions'):
+   st.caption('All changes are relative to the approved baseline. Combined scenarios apply cash OPEX once. Capacity changes test throughput with installed CAPEX held fixed.')
+   for label in DRIVERS:
+    ranges[label]=st.slider(label+' sensitivity range (%)',-80,80,(-shock,shock),key=f'range591_{label}_{shock}')
+   for name, changes in combined.items():
+    st.write(name)
+    for label,value in changes.items():
+     changes[label]=st.number_input(f'{name} · {label} change (%)',min_value=-80,max_value=80,value=value,key=f'combined591_{name}_{label}_{shock}')
+  sc,sens,curves=assess_sensitivity(base,ranges,combined)
+  limits=economic_thresholds(base)
+  st.metric('Baseline project NPV · OMR',f"{m[NPV]:,.0f}")
+  st.write(f"Largest tested NPV response: **{sens[0]['Driver']}**.")
+  st.subheader('Economic thresholds')
+  cols=st.columns(4)
+  for col,label,unit in zip(cols,list(limits)[:4],(f'OMR/{S.unit}','OMR','%','OMR/year')):
+   value=limits[label]
+   col.metric(f'{label} · {unit}',f'{value:,.2f}' if value is not None else 'No crossing')
+  if limits['NPV at full utilization']<0:
+   st.warning('Full utilization alone does not reach zero project NPV.')
+  st.subheader('Scenario comparison')
+  cols=['Scenario',NPV,'IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)','Discounted payback (years)']
+  st.dataframe(pd.DataFrame(sc)[cols],hide_index=True)
   st.bar_chart(pd.DataFrame(sc).set_index('Scenario')[NPV])
-  st.markdown('**Tornado chart · change in project NPV (OMR)**')
-  import altair as alt
+  st.subheader('Tornado chart')
   data=pd.DataFrame(sens).melt('Driver',var_name='Input change',value_name='NPV change (OMR)')
   order=[row['Driver'] for row in sens]
   chart=alt.Chart(data).mark_bar().encode(x='NPV change (OMR):Q',y=alt.Y('Driver:N',sort=order),
     yOffset='Input change:N',color='Input change:N',tooltip=['Driver','Input change','NPV change (OMR)'])
-  st.altair_chart(chart,use_container_width=True)
-  st.dataframe(pd.DataFrame(sens),hide_index=True)
-  S.done['scenarios']=sc;S.done['sensitivity']=sens
+  st.altair_chart(chart.interactive(),use_container_width=True)
+  st.subheader('One-at-a-time sensitivity')
+  driver=st.selectbox('Sensitivity driver',order)
+  line=pd.DataFrame([row for row in curves if row['Driver']==driver])
+  st.altair_chart(alt.Chart(line).mark_line(point=True).encode(
+   x='Input change (%):Q',y=alt.Y('Project NPV (OMR):Q',scale=alt.Scale(zero=False)),
+   tooltip=['Input change (%)','Effective input','Project NPV (OMR)']).interactive(),use_container_width=True)
+  site_record=next((site for site in S.done.get('locations',{}).get('sites',[]) if site.get('name')==S.site),{})
+  risks=risk_register(profile_for(S.get('project_definition',{}).get('product') or S.project),
+                      S.site,m,S.basis,site_record.get('criteria',{}))
+  st.subheader('Ranked risks and mitigation')
+  st.caption('Screening likelihood and impact each use a 1–3 judgment scale. Scores are priorities for review.')
+  st.dataframe(pd.DataFrame(risks)[['Category','Risk','Score','Mitigation']],hide_index=True)
+  with st.expander('Calculations, assumptions and evidence'):
+   st.write('Thresholds solve project NPV = 0 while other inputs stay fixed. Capital scales installed scope and working capital together. OPEX scales cash costs together. The search tests capital and OPEX up to 16× baseline and utilization through 100%. A missing crossing can indicate the threshold lies outside this range or the project remains unfavorable.')
+   st.write('Utilization and discount rates are capped at 100%. Scenario and threshold values are conditional on the same plant scope.')
+   st.dataframe(pd.DataFrame(curves),hide_index=True)
+   st.dataframe(pd.DataFrame(risks),hide_index=True)
+   for risk in S.done.get('engineering',{}).get('risks',[]):
+    if isinstance(risk,dict):
+     st.write(risk.get('hazard'),risk.get('mitigation'));links(evidence(risk))
+   for field in ('price','raw','tariff','discount'):
+    basis=S.basis.get(field,{})
+    st.write(f"{field} · {basis.get('basis','No source-linked basis')}")
+    for url in basis.get('links',[]):st.markdown(f'[Source]({url})')
+  S.done.update(scenarios=sc,sensitivity=sens,sensitivity_thresholds=limits,risk_register=risks)
  else:
-  st.warning('Quantitative scenarios and sensitivity require a complete approved economic baseline.')
-  if S.basis:
-   st.write('Review unresolved inputs before testing project economics:', ', '.join(k for k in units if k not in S.basis))
- for r in S.done.get('engineering',{}).get('risks',[]):
-  if isinstance(r,dict):
-   st.write(r.get('hazard'),r.get('mitigation'));links(evidence(r))
-   if not evidence(r):st.caption('Conceptual risk — requires engineering review.')
+  st.warning('Sensitivity analysis requires a complete approved economic baseline.')
  if st.button('Continue to final decision',type='primary'):go(6)
 else:
  m,rows=metrics(S.a);show(m)
