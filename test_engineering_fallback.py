@@ -106,7 +106,7 @@ def test_investment_resume_skips_completed_batch(monkeypatch):
     app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
     state=app.session_state
     for k,v in dict(step=3,project='Resume interaction test',capacity=1000,unit='tonne',
-                    site='Test location',route='Test route',done={'investment_v55':{'capacity':{'value':1000,'status':'User approved'}}}).items():
+                    site='Test location',route='Test route',done={'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}).items():
         state[k]=v
     app.run()
     next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
