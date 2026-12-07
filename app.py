@@ -1134,7 +1134,11 @@ elif S.step==3:
    go(4)
   except Exception as e:st.error(str(e))
 elif S.step==4:
- from economics import cashflow_timeline
+ from economics import cashflow_timeline, published_validation
+ with st.expander('Economic model validation'):
+  st.caption('Sullivan, Wicks and Koelling, Engineering Economy, 16th ed., Examples 5-1, 5-6 and 5-13. USD example, separate from project inputs. Initial cost 25,000; annual net savings 8,000; terminal salvage 5,000; five years; MARR 20%.')
+  st.markdown('[Published example](https://studylib.net/doc/27152623/engineering-economy-16th-edition-by-william-g.-sullivan-a...)')
+  st.dataframe(pd.DataFrame(published_validation()),hide_index=True)
  from investment_preview import comparable_hs_codes
  from research import trade_report_excerpts
  reviewed=dict(S.a)
