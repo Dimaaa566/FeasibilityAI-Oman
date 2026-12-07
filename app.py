@@ -1281,6 +1281,15 @@ elif S.step==5:
        S[draft_key+'_undo']=dict(reviewed);S[draft_key+'_seed']=target['inputs'];S[draft_key+'_revision']=revision+1;st.rerun()
      st.caption('Combined targets use a common fraction of the selected bounds; compare commercial evidence before choosing a scenario.')
     except (ValueError,OverflowError) as exc:st.warning(str(exc))
+  from location_economics import compare_locations
+  with st.expander('Alternative location economics'):
+   st.caption('Same plant and market basis; only documented site-specific costs are substituted. Missing costs retain the current basis for screening only.')
+   try:
+    alternatives=compare_locations(reviewed,S.done.get('locations',{}).get('sites',[]),S.site,S.unit)
+    if alternatives:st.dataframe(pd.DataFrame(alternatives),hide_index=True)
+    else:st.info('No alternative sites available. Complete location research first.')
+    if alternatives and st.button('Reassess location and engineering'):go(2)
+   except (ValueError,OverflowError) as exc:st.warning(str(exc))
   from sensitivity import varied, DRIVERS
   options=[]
   for label,driver,change in [('Negotiate selling price +10%','Selling price',10),('Reduce installed capital scope 10%','Total capital scope',-10),('Reduce cash OPEX 10%','Cash OPEX',-10),('Negotiate utility prices 10% lower','Utility prices',-10),('Increase utilization 10% relative','Utilization',10)]:
