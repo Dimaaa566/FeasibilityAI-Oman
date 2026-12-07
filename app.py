@@ -479,6 +479,8 @@ elif S.step==1:
    **{key:compact(value) for key,value in x['criteria'].items()},
    'Base land rate':f"{x['economic_parameters']['land_rate']['value']:g} OMR/m²/year" if x['economic_parameters']['land_rate']['value'] is not None else 'Quote required',
    } for x in sites]),hide_index=True,width='stretch')
+  st.caption('Published base rent is not a binding quote. Duqm rates depend on plot classification; Madayn industrial base rent is OMR 1/m²/year for the first five years, with 15% increases every five years. Confirm eligibility, fees and contract terms.')
+  st.markdown('[Duqm land rates](https://duqm.gov.om/en/invest/start-your-business/setup-running-cost) · [Madayn lease terms](https://gov.om/en/w/renew-lease-contract)')
   st.caption('Weighted scores favor documented provisions and relevant precedents. Pending criteria contribute no evidence points and may add up to their full weight once verified. Coverage is the weight with a usable evidence signal.')
   if result.get('feedstock_basis'):st.caption('Feedstock basis: '+result['feedstock_basis'])
   st.caption('Weights: '+', '.join(f'{key} {weight:.1f}%' for key,weight in weights.items())+'. '+result.get('gas_basis',''))
@@ -605,11 +607,8 @@ elif S.step==2 and profile_for(S.get('project_definition',{}).get('product') or 
  st.subheader('Preliminary material and utility basis')
  st.dataframe(pd.DataFrame([{'Quantity':q['quantity'],'Value':f"{q['value']:,.3f}".rstrip('0').rstrip('.') if q['value'] is not None else 'Input required',
                              'Unit':q['unit']} for q in quantities]),hide_index=True,width='stretch')
- with st.expander('Conceptual BFD and PFD'):
+ with st.expander('Conceptual Block Flow Diagram (BFD)'):
   st.caption('Conceptual process sequence and major streams. Detailed design requires stream conditions, equipment verification and safety review.')
-  st.write('Block flow diagram')
-  st.graphviz_chart(diagram(profile,selected))
-  st.write('Process flow diagram')
   st.graphviz_chart(diagram(profile,selected,detailed=True))
  with st.expander('Engineering references, assumptions and calculations'):
   st.caption('International benchmark costs retain the published basis. USD ÷ 2.6008 converts to OMR. No cost-year escalation is applied without an applicable index. Avoid adding air-separation costs to the combined synthesis benchmark.')
@@ -628,7 +627,7 @@ elif S.step==2 and profile_for(S.get('project_definition',{}).get('product') or 
   route={'name':recommendation+' · '+', '.join(choices.values()),'site':S.site,'stage_technologies':choices,
          'technology_choices':list(choices.values()),'basis':rationale,'equipment':list(choices.values()),
          'process_blocks':list(choices.values()),'quantities':quantities,'engineering_transfer':transfers,
-         'resource_requirements':[],'bfd':diagram(profile,selected),'pfd':diagram(profile,selected,True)}
+         'resource_requirements':[],'bfd':diagram(profile,selected,True)}
   if S.done.get('engineering',{}).get('selected_route')!=route:
    for key in ('investment','investment_v54','investment_v55','investment_v588','investment_review','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
