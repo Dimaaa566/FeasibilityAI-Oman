@@ -1237,6 +1237,24 @@ elif S.step==4:
   elif m['Break-even output (units/year)']>reviewed['capacity']:st.warning('Break-even exceeds the installed design capacity.')
   st.caption('Preliminary assumptions and excluded costs can change the verdict. Review the approved price, investment scope and tax basis below.')
   st.subheader('Quantified improvement opportunities')
+  from feasibility_optimizer import optimize
+  with st.expander('One-click feasibility targets and combined optimization',expanded=True):
+   st.caption('Mathematical targets only. Applying a scenario does not establish commercial achievability.')
+   with st.expander('Combined scenario limits'):
+    limits={'Selling price':st.number_input('Maximum price increase (%)',0.,500.,100.),'Total capital scope':-st.number_input('Maximum capital reduction (%)',0.,90.,30.),'Cash OPEX':-st.number_input('Maximum cash OPEX reduction (%)',0.,90.,30.),'Utilization':st.number_input('Maximum relative utilization increase (%)',0.,100.,100.)}
+   if p>=0:st.success('Current scenario already meets the NPV criterion at the selected MARR.')
+   elif price<=0:st.info('Establish a market price before optimizing commercial assumptions.')
+   else:
+    try:
+     targets=optimize(reviewed,limits)
+     if not targets:st.warning('No feasible target within these bounds.')
+     for j,target in enumerate(targets):
+      a,b=st.columns([4,1])
+      a.write(target['mode']+' · '+', '.join(f'{k}: {v:+,.2f}'+(' OMR/unit' if 'absolute' in k else '%') for k,v in target['changes'].items()))
+      if b.button('Apply target',key=f'{draft_key}_{revision}_target_{j}'):
+       S[draft_key+'_undo']=dict(reviewed);S[draft_key+'_seed']=target['inputs'];S[draft_key+'_revision']=revision+1;st.rerun()
+     st.caption('Combined targets use a common fraction of the selected bounds; compare commercial evidence before choosing a scenario.')
+    except (ValueError,OverflowError) as exc:st.warning(str(exc))
   from sensitivity import varied, DRIVERS
   options=[]
   for label,driver,change in [('Negotiate selling price +10%','Selling price',10),('Reduce installed capital scope 10%','Total capital scope',-10),('Reduce cash OPEX 10%','Cash OPEX',-10),('Negotiate utility prices 10% lower','Utility prices',-10),('Increase utilization 10% relative','Utilization',10)]:
@@ -1291,7 +1309,8 @@ elif S.step==5:
    try:
     rr=research('domestic export end use applications buyers offtake market demand product selling price infrastructure logistics certification')
     result=ask('Identify distinct commercially relevant applications and markets for '+S.project+'. Return options array with name, destination, infrastructure, advantages, disadvantages, basis, quote, source_ids. Do not invent costs or prices. Include infrastructure ownership and delivery basis.',rr)
-    S.done['market_options']=[x for x in items(result,'options') if evidence(x)]
+    S.done['market_options']=[{**x,'discovery_status':'Source quote verified' if evidence(x) else 'Unverified candidate — research required'} for x in items(result,'options') if str(x.get('name','')).strip()]
+    S.done['market_options']=S.done['market_options'][:8]
     if not S.done['market_options']:st.warning('No application passed source-quote validation. Retry research or enter a clearly hypothetical market below.')
    except Exception as exc:st.error(str(exc))
   with st.expander('Add a manual market scenario'):
@@ -1309,6 +1328,7 @@ elif S.step==5:
   for i,opt in enumerate(options):
    with st.expander(str(opt.get('name','Market option'))):
     for field in ('destination','infrastructure','advantages','disadvantages','basis'):st.write(field.capitalize(),opt.get(field))
+    st.caption(opt.get('discovery_status','User-defined scenario'))
     links(evidence(opt))
     if st.button('Research this application and its costs',key=f'mkt_research_{i}'):
      try:
