@@ -14,7 +14,7 @@ from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable
 from cache_store import cached
 st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
 S=st.session_state
-steps=['Project definition','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Sensitivity & risk','Final decision']
+steps=['Project definition','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Market & product utilization','Sensitivity & risk','Final decision']
 root=Path(__file__).parent
 cases={}  # Live assessments start with an empty project basis.
 units={'capacity':'units/year','utilization':'fraction','hours':'hours/year','years':'years','equipment':'OMR','installation':'OMR','construction':'OMR','infrastructure':'OMR','working_capital':'OMR','contingency':'fraction','import_share':'fraction','raw':'OMR/unit','logistics':'OMR/unit','other':'OMR/unit','energy':'kWh/unit','tariff':'OMR/kWh','water':'m3/unit','water_price':'OMR/m3','gas':'m3/unit','gas_price':'OMR/m3','labor':'OMR/year','maintenance':'OMR/year','land':'OMR/year','overhead':'OMR/year','price':'OMR/unit','byproduct':'OMR/unit','customs':'fraction','vat':'fraction','vat_recovery':'fraction','tax':'fraction','tax_holiday':'years','debt_share':'fraction','interest':'fraction','loan_years':'years','discount':'fraction'}
@@ -260,7 +260,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.9.2 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V6.0 development assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -1179,7 +1179,7 @@ elif S.step==4:
   st.caption('MARR is the approved project discount rate, not the loan interest rate. Edits are hypothetical until approved. Capacity changes hold installed scope fixed; revisit engineering for resizing.')
   reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(approved_economic['discount']*100),key=f'{draft_key}_{revision}_marr')/100
   st.caption(S.basis.get('discount',{}).get('basis','Inherited screening assumption; confirm investor hurdle rate.'))
-  with st.expander('Edit all independent financial and operating inputs',expanded=True):
+  with st.expander('Edit all independent financial and operating inputs',expanded=False):
    for key,value in approved_economic.items():
     if key=='discount':continue
     unit=units.get(key,'OMR' if key in ('engineering','land_capital') else 'years' if key=='depreciation_years' else 'input units')
@@ -1249,8 +1249,48 @@ elif S.step==4:
   gaps=[{'Input':key,'Unit':unit} for key,unit in units.items() if key not in S.basis]
   if gaps:
    with st.expander('Unresolved economic inputs'):st.dataframe(pd.DataFrame(gaps),hide_index=True)
- if st.button('Continue to sensitivity & risk',type='primary',disabled=not m or reviewed!=S.a):go(5)
+ if st.button('Continue to market optimization',type='primary',disabled=not m or reviewed!=S.a):go(5)
 elif S.step==5:
+ st.subheader('Market & product utilization optimization')
+ st.caption('Discover applications using live evidence. Compare incremental infrastructure and operating costs against the same approved plant scope.')
+ base=dict(S.get('market_plant_baseline',S.a))
+ if base:
+  st.metric('Plant minimum selling price · OMR/'+S.unit,f"{calculate({**base,'price':0})[0]['MSP, NPV=0 (OMR/unit)']:,.2f}")
+  if st.button('Discover markets and product applications'):
+   try:
+    rr=research('domestic export end use applications buyers offtake market demand product selling price infrastructure logistics certification')
+    result=ask('Identify distinct commercially relevant applications and markets for '+S.project+'. Return options array with name, destination, infrastructure, advantages, disadvantages, basis, quote, source_ids. Do not invent costs or prices. Include infrastructure ownership and delivery basis.',rr)
+    S.done['market_options']=[x for x in items(result,'options') if evidence(x)]
+   except Exception as exc:st.error(str(exc))
+  options=S.done.get('market_options',[])
+  comparisons=[]
+  for i,opt in enumerate(options):
+   with st.expander(str(opt.get('name','Market option'))):
+    for field in ('destination','infrastructure','advantages','disadvantages','basis'):st.write(field.capitalize(),opt.get(field))
+    links(evidence(opt))
+    st.caption('Enter verified or explicitly hypothetical incremental costs; zero must be confirmed. Same product and output basis only.')
+    price=st.number_input('Net selling price (OMR/'+S.unit+')',min_value=0.,value=None,key=f'mkt_price_{i}')
+    cap=st.number_input('Additional installed capital (OMR)',min_value=0.,value=None,key=f'mkt_cap_{i}')
+    op=st.number_input('Additional annual fixed OPEX (OMR)',min_value=0.,value=None,key=f'mkt_op_{i}')
+    unitcost=st.number_input('Additional variable cost (OMR/'+S.unit+')',min_value=0.,value=None,key=f'mkt_var_{i}')
+    confirmed=st.checkbox('Confirm scope, price, demand and cost basis for this scenario',key=f'mkt_confirm_{i}')
+    if confirmed and all(v is not None for v in (price,cap,op,unitcost)):
+     trial={**base,'price':price,'infrastructure':base['infrastructure']+cap,'overhead':base['overhead']+op,'other':base['other']+unitcost}
+     mm=calculate(trial)[0]
+     comparisons.append({'Application':opt.get('name'),'Additional CAPEX':cap,'Additional fixed OPEX':op,'Additional unit OPEX':unitcost,'Selling price':price,**mm})
+     if st.button('Apply this market scenario',key=f'mkt_apply_{i}'):
+      S.market_plant_baseline=base;S.a=trial
+      S.basis={**S.basis,**{k:{'value':v,'status':'User scenario assumption','basis':'Approved incremental market scenario: '+str(opt.get('name')),'links':[]} for k,v in trial.items() if v!=base.get(k)}}
+      S.done['selected_market']=opt
+      for k in ('scenarios','sensitivity','sensitivity_thresholds','risk_register'):S.done.pop(k,None)
+      st.success('Market scenario applied.')
+  if comparisons:
+   st.dataframe(pd.DataFrame(comparisons)[['Application','Additional CAPEX','Additional fixed OPEX','Additional unit OPEX','Selling price','MSP, NPV=0 (OMR/unit)','NPV, project (OMR)','IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)']],hide_index=True)
+   S.done['market_comparisons']=comparisons
+  if S.done.get('selected_market'):st.write('Selected market:',S.done['selected_market'].get('name'))
+  st.caption('Unverified inputs are not scored. Downstream conversion to a different product requires a separate engineering basis.')
+ if st.button('Continue to sensitivity & risk',type='primary',disabled=not bool(S.done.get('selected_market'))):go(6)
+elif S.step==6:
  from sensitivity import DRIVERS, assess_sensitivity, economic_thresholds, risk_register
  import altair as alt
  m,_=metrics(S.a)
@@ -1317,7 +1357,7 @@ elif S.step==5:
   S.done.update(scenarios=sc,sensitivity=sens,sensitivity_thresholds=limits,risk_register=risks)
  else:
   st.warning('Sensitivity analysis requires a complete approved economic baseline.')
- if st.button('Continue to final decision',type='primary'):go(6)
+ if st.button('Continue to final decision',type='primary'):go(7)
 else:
  m,rows=metrics(S.a);show(m)
  def recommendations():
@@ -1358,7 +1398,7 @@ else:
   st.subheader(r['site'])
   if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
   else:st.caption('Missing: '+', '.join(r.get('missing',[])))
- report={'project':S.project,'project_definition':S.get('project_definition',{}),'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'project_definition':S.get('project_definition',{}),'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'market_assessment':S.done.get('market_comparisons'),'selected_market':S.done.get('selected_market'),'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)
