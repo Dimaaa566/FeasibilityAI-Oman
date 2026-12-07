@@ -470,19 +470,30 @@ elif S.step==1:
  options=S.done.get('market_options',[])
  def matching_route(rec, candidates):
   if not isinstance(rec,dict):return None
+  candidate_id=str(rec.get('candidate_id','')).strip()
+  if candidate_id.isdigit() and 1<=int(candidate_id)<=len(candidates):
+   return candidates[int(candidate_id)-1]
   name=str(rec.get('name','')).strip().casefold()
   return next((x for x in candidates if str(x.get('name','')).strip().casefold()==name and x.get('channel') in choices[:-1]),None)
+ def normalize_recommendation(result):
+  if not isinstance(result,dict):return {}
+  rec=result.get('recommendation',result)
+  if not isinstance(rec,dict):return {}
+  return {**rec,'basis':rec.get('basis') or rec.get('justification') or rec.get('reason') or rec.get('rationale')}
  if st.button('Recommend Market Route with AI',key='early_suggest'):
   try:
    with st.spinner('Evaluating commercial routes…'):
     if not options:market_research()
     options=S.done.get('market_options',[])
-    rec=S.done.get('early_recommendation') or {}
+    rec=normalize_recommendation(S.done.get('early_recommendation') or {})
     if not matching_route(rec,options) or not rec.get('basis'):
      if not options:raise RuntimeError('No market routes found. Retry market research.')
-     rr=research(str(product)+' Oman domestic export buyer demand commercial offtake')
-     result=ask('Recommend exactly one preliminary commercial route for '+str(product)+' from these candidates: '+json.dumps(options,ensure_ascii=False)+'. Return JSON object with recommendation containing name exactly matching a candidate, short comparative basis, exact quote and source_ids. Distinguish inference from verified facts. No scores.',rr)
-     rec=result.get('recommendation',result)
+     numbered=[{'candidate_id':i+1,**{k:v for k,v in opt.items() if k in ('name','channel','destination','basis','advantages','disadvantages','infrastructure','source_ids')}} for i,opt in enumerate(options)]
+     rr=S.sources
+     for attempt in range(2):
+      result=ask('Choose ONE candidate for '+str(product)+' in Oman using the supplied research. Candidates: '+json.dumps(numbered,ensure_ascii=False)+'. Return a flat JSON object: {"candidate_id": 1, "basis": "comparative reason", "source_ids": []}. The number 1 is only a format example; choose the best actual ID. Give a preliminary reason even if evidence is limited, and state uncertainty. Do not invent facts or sources.',rr)
+      rec=normalize_recommendation(result)
+      if matching_route(rec,options) and rec.get('basis'):break
     S.done['early_recommendation']=rec
     best=matching_route(rec,options)
     if not best or not str(rec.get('basis') or '').strip():raise RuntimeError('AI did not return a valid route and justification. Retry or select manually.')
