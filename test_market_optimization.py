@@ -89,7 +89,7 @@ def test_simple_early_market_recommendation_and_apply():
     app.run()
     assert not list(app.exception)
     assert not any(b.label=='Use AI recommended market' for b in app.button)
-    state['done']['early_recommendation']={'name':'Export test','basis':'Test recommendation','quote':quote,'source_ids':['S1']}
+    state['done']['early_recommendation']={'recommendation':{'candidate_id':'1','name':'Different AI wording','justification':'Test recommendation','quote':quote,'source_ids':['S1']}}
     app.run()
     assert not list(app.exception)
     next(b for b in app.button if b.label=='Recommend Market Route with AI').click().run()
