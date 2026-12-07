@@ -62,7 +62,7 @@ def test_adopting_reviewed_draft_commits_session_state():
     state['site']='Industrial location'
     state['route']='Process route'
     state['done']={'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}
-    state['investment_draft']={'seed':{'price':{'value':60,'basis':'Test assumption','status':'Hypothetical','links':[]}},'recipes':{},'adopted':False}
+    state['investment_draft']={'seed':{'equipment':{'value':60000,'basis':'Test assumption','status':'Hypothetical','links':[]}},'recipes':{},'adopted':False}
     app.run(timeout=10)
     next(button for button in app.button if button.label=='Adopt preliminary screening estimates').click().run(timeout=10)
     assert state['investment_draft']['adopted']
