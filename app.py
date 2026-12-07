@@ -31,7 +31,12 @@ def count_ai(event):
 
 observe_calls(count_ai)
 
-def go(i): S.step=i;st.rerun()
+def go(i):
+ if i<=4 and S.get('market_plant_baseline') is not None:
+  S.a=S.pop('market_plant_baseline')
+  S.basis=S.pop('market_plant_basis',S.basis)
+  for k in ('selected_market','market_comparisons','market_matrix','scenarios','sensitivity','sensitivity_thresholds','risk_register'):S.done.pop(k,None)
+ S.step=i;st.rerun()
 def register_evidence(records, errors):
  known={(r['url'],r['text']):r for r in S.sources}
  for record in records:
@@ -259,6 +264,7 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
+ S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
 st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V6.0 development assessment')
 st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
@@ -1182,7 +1188,7 @@ elif S.step==4:
   st.caption('MARR is the approved project discount rate, not the loan interest rate. Edits are hypothetical until approved. Capacity changes hold installed scope fixed; revisit engineering for resizing.')
   reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(seed['discount']*100),key=f'{draft_key}_{revision}_marr')/100
   st.caption(S.basis.get('discount',{}).get('basis','Inherited screening assumption; confirm investor hurdle rate.'))
-  st.metric('Minimum selling price at current MARR',f"{calculate({**reviewed,'price':0})[0]['MSP, NPV=0 (OMR/unit)']:,.2f} OMR/{S.unit}")
+
   reviewed['price']=st.number_input('Market selling price scenario · OMR/'+S.unit,min_value=0.,value=float(seed['price']),key=f'{draft_key}_{revision}_price')
   with st.expander('Edit all independent financial and operating inputs',expanded=False):
    for key,value in seed.items():
@@ -1200,11 +1206,12 @@ elif S.step==4:
    st.caption('Unapproved scenario · results below update automatically.')
  m,rows=metrics(reviewed)
  if m:
+  st.metric('Minimum selling price at current MARR',f"{m['MSP, NPV=0 (OMR/unit)']:,.2f} OMR/{S.unit}")
   def formatted(value,decimals=0):
    return 'Unreached' if value is None else f'{value:,.{decimals}f}'
   p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
-  message=f"Project NPV is OMR {p:,.0f}. Approved selling-price basis is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
-  if p<0:st.error('Preliminary verdict · Economically unfavorable under approved inputs. '+message)
+  message=f"Project NPV is OMR {p:,.0f}. Current selling-price scenario is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
+  if p<0:st.error('Preliminary verdict · Economically unfavorable under current inputs. '+message)
   else:st.success('Preliminary verdict · Nonnegative project NPV under approved inputs. '+message)
   for group in [
    [('Project NPV · OMR','NPV, project (OMR)',0),('Project IRR · %','IRR, project (%)',2),('Year 1 project ROI · %','ROI, year 1 project (%)',2)],
@@ -1263,7 +1270,8 @@ elif S.step==5:
  st.caption('Discover applications using live evidence. Compare incremental infrastructure and operating costs against the same approved plant scope.')
  base=dict(S.get('market_plant_baseline',S.a))
  if base:
-  st.metric('Plant minimum selling price · OMR/'+S.unit,f"{calculate({**base,'price':0})[0]['MSP, NPV=0 (OMR/unit)']:,.2f}")
+  plant_metrics,_=metrics({**base,'price':0})
+  if plant_metrics:st.metric('Plant minimum selling price · OMR/'+S.unit,f"{plant_metrics['MSP, NPV=0 (OMR/unit)']:,.2f}")
   if st.button('Discover markets and product applications'):
    try:
     rr=research('domestic export end use applications buyers offtake market demand product selling price infrastructure logistics certification')
@@ -1319,14 +1327,17 @@ elif S.step==5:
      matrix.append({'Application':opt.get('name'),**scores,'Weighted score /10':score})
      comparisons.append({'Application':opt.get('name'),'Additional CAPEX':cap,'Additional fixed OPEX':op,'Additional unit OPEX':unitcost,'Selling price':price,**mm})
      if st.button('Apply this market scenario',key=f'mkt_apply_{i}'):
-      S.market_plant_baseline=base;S.a=trial
-      S.basis={**S.basis,**{k:{'value':v,'status':'User scenario assumption','basis':'Approved incremental market scenario: '+str(opt.get('name')),'links':[]} for k,v in trial.items() if v!=base.get(k)}}
+      S.setdefault('market_plant_basis',dict(S.basis));S.market_plant_baseline=base;S.a=trial
+      S.basis={**S.market_plant_basis,**{k:{'value':v,'status':'User scenario assumption','basis':'Approved incremental market scenario: '+str(opt.get('name')),'links':[]} for k,v in trial.items() if v!=base.get(k)}}
       S.done['selected_market']=opt
       for k in ('scenarios','sensitivity','sensitivity_thresholds','risk_register'):S.done.pop(k,None)
       st.success('Market scenario applied.')
   if matrix:
    st.caption('Scores are evidence-linked screening judgments; economic profitability is 10 for nonnegative NPV, otherwise 0. Missing evidence prevents ranking.')
    st.dataframe(pd.DataFrame(matrix).sort_values('Weighted score /10',ascending=False),hide_index=True)
+   eligible=[r for r in matrix if r['Weighted score /10'] is not None and r['Economic profitability']==10]
+   if eligible:st.success('Highest scored economically viable scenario: '+str(max(eligible,key=lambda r:r['Weighted score /10'])['Application']))
+   else:st.warning('No fully scored economically viable market scenario established.')
    S.done['market_matrix']=matrix
   if comparisons:
    st.dataframe(pd.DataFrame(comparisons)[['Application','Additional CAPEX','Additional fixed OPEX','Additional unit OPEX','Selling price','MSP, NPV=0 (OMR/unit)','NPV, project (OMR)','IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)']],hide_index=True)
