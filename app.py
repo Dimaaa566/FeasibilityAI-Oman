@@ -1085,7 +1085,7 @@ elif S.step==3:
  quantity=S.capacity*proposed.get('utilization',{}).get('value',0)
  if operating['total'] is not None and quantity:
   st.metric(f'Unit cash production cost (OMR/{S.unit})',f"{operating['total']/quantity:,.2f}")
- if p is not None:st.metric(f'Estimated selling price (OMR/{S.unit})',f'{p:,.2f}')
+
  for label,result,unit in [('Total investment required',capital,'OMR'),('Annual operating costs',operating,'OMR/year')]:
   st.subheader(label)
   amount=result['total']
@@ -1146,10 +1146,19 @@ elif S.step==3:
   except Exception as e:st.error(str(e))
 elif S.step==4:
  from economics import cashflow_timeline, published_validation
- with st.expander('Economic model validation'):
-  st.caption('Sullivan, Wicks and Koelling, Engineering Economy, 16th ed., Examples 5-1, 5-6 and 5-13. USD example, separate from project inputs. Initial cost 25,000; annual net savings 8,000; terminal salvage 5,000; five years; MARR 20%.')
-  st.markdown('[Published example](https://studylib.net/doc/27152623/engineering-economy-16th-edition-by-william-g.-sullivan-a...)')
-  st.dataframe(pd.DataFrame(published_validation()),hide_index=True)
+ with st.expander('Economic model validation',expanded=False):
+  st.caption('Independent uniform annual cash-flow example. Default reference values: Sullivan et al., Engineering Economy, 16th ed. Change both the inputs and reference answers to validate another example. This does not modify project economics.')
+  x,y=st.columns(2)
+  initial=x.number_input('Initial investment (USD)',min_value=0.01,value=25000.)
+  savings=y.number_input('Annual net savings (USD)',min_value=0.,value=8000.)
+  salvage=x.number_input('Terminal salvage (USD)',min_value=0.,value=5000.)
+  life=y.number_input('Example life (years)',min_value=1,max_value=100,value=5)
+  rate=x.number_input('Example MARR (%)',min_value=0.,max_value=100.,value=20.)
+  st.caption('Independent reference answers')
+  cols=st.columns(3)
+  expected=(cols[0].number_input('Present worth',value=934.29),cols[1].number_input('IRR (%)',value=21.58),cols[2].number_input('Future worth',value=2324.80))
+  try:st.dataframe(pd.DataFrame(published_validation(initial,savings,salvage,life,rate/100,expected)),hide_index=True)
+  except (ValueError,OverflowError) as exc:st.warning(str(exc))
  from investment_preview import comparable_hs_codes
  from research import trade_report_excerpts
  reviewed=dict(S.a)
@@ -1216,9 +1225,9 @@ elif S.step==4:
    return 'Unreached' if value is None else f'{value:,.{decimals}f}'
   p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
   message=f"Project NPV is OMR {p:,.0f}. Current selling-price scenario is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
-  if price==0:st.info('Market price pending. NPV at zero revenue is not a commercial feasibility verdict. Use the MSP to screen market alternatives.')
-  elif p<0:st.error('Preliminary verdict · Economically unfavorable under current inputs. '+message)
-  else:st.success('Preliminary verdict · Nonnegative project NPV under approved inputs. '+message)
+  if price==0:st.info('FEASIBILITY NOT YET DETERMINED · Market price pending. NPV at zero revenue is not a commercial feasibility verdict. Use the MSP to screen market alternatives.')
+  elif p<0:st.error('NOT FEASIBLE · Under current economic assumptions. '+message)
+  else:st.success('FEASIBLE · Under current economic assumptions. '+message)
   for group in [
    [('Project NPV · OMR','NPV, project (OMR)',0),('Project IRR · %','IRR, project (%)',2),('Year 1 project ROI · %','ROI, year 1 project (%)',2)],
    [('Simple payback · years','Simple payback (years)',2),('Discounted payback · years','Discounted payback (years)',2),(f'Minimum selling price · OMR/{S.unit}','MSP, NPV=0 (OMR/unit)',2)],
@@ -1283,8 +1292,15 @@ elif S.step==5:
     rr=research('domestic export end use applications buyers offtake market demand product selling price infrastructure logistics certification')
     result=ask('Identify distinct commercially relevant applications and markets for '+S.project+'. Return options array with name, destination, infrastructure, advantages, disadvantages, basis, quote, source_ids. Do not invent costs or prices. Include infrastructure ownership and delivery basis.',rr)
     S.done['market_options']=[x for x in items(result,'options') if evidence(x)]
+    if not S.done['market_options']:st.warning('No application passed source-quote validation. Retry research or enter a clearly hypothetical market below.')
    except Exception as exc:st.error(str(exc))
+  with st.expander('Add a manual market scenario'):
+   manual_name=st.text_input('Market or product application')
+   manual_destination=st.text_input('Destination / customer segment')
+   if st.button('Add hypothetical market') and manual_name.strip():
+    S.done.setdefault('market_options',[]).append({'name':manual_name.strip(),'destination':manual_destination,'basis':'User-defined hypothetical scenario; independent evidence required.'})
   options=S.done.get('market_options',[])
+  if not options:st.info('Discover markets using live research, or add a hypothetical market to test the financial model.')
   criteria={'Demand':20,'Commercial readiness':15,'Infrastructure readiness':15,'Safety and regulation':10,'Offtake stability':10,'Economic profitability':30}
   with st.expander('Optimization weights'):
    weights={k:st.number_input(k+' weight',0,100,v,key='market_weight_'+k) for k,v in criteria.items()}
@@ -1302,6 +1318,8 @@ elif S.step==5:
       S.done.setdefault('market_research',{})[str(opt.get('name'))]=data
      except Exception as exc:st.error(str(exc))
     data=S.done.get('market_research',{}).get(str(opt.get('name')),{})
+    import hashlib
+    revision=hashlib.sha256(repr((S.project,S.site,opt,data)).encode()).hexdigest()[:12]
     def market_value(field):
      item=data.get(field)
      if not isinstance(item,dict) or not evidence(item):return None
@@ -1312,12 +1330,12 @@ elif S.step==5:
      return float(v)
     defaults={k:market_value(k) for k in ('price','cap','op','unitcost','demand')}
     st.caption('Enter verified or explicitly hypothetical incremental costs; zero must be confirmed. Same product and output basis only.')
-    price=st.number_input('Net selling price (OMR/'+S.unit+')',min_value=0.,value=defaults['price'],key=f'mkt_price_{i}')
-    cap=st.number_input('Additional installed capital (OMR)',min_value=0.,value=defaults['cap'],key=f'mkt_cap_{i}')
-    op=st.number_input('Additional annual fixed OPEX (OMR)',min_value=0.,value=defaults['op'],key=f'mkt_op_{i}')
-    unitcost=st.number_input('Additional variable cost (OMR/'+S.unit+')',min_value=0.,value=defaults['unitcost'],key=f'mkt_var_{i}')
-    demand=st.number_input('Addressable annual sales volume ('+S.unit+'/year)',min_value=0.,value=defaults['demand'],key=f'mkt_demand_{i}')
-    confirmed=st.checkbox('Confirm scope, price, demand and cost basis for this scenario',key=f'mkt_confirm_{i}')
+    price=st.number_input('Net selling price (OMR/'+S.unit+')',min_value=0.,value=defaults['price'],key=f'mkt_price_{i}_{revision}')
+    cap=st.number_input('Additional installed capital (OMR)',min_value=0.,value=defaults['cap'],key=f'mkt_cap_{i}_{revision}')
+    op=st.number_input('Additional annual fixed OPEX (OMR)',min_value=0.,value=defaults['op'],key=f'mkt_op_{i}_{revision}')
+    unitcost=st.number_input('Additional variable cost (OMR/'+S.unit+')',min_value=0.,value=defaults['unitcost'],key=f'mkt_var_{i}_{revision}')
+    demand=st.number_input('Addressable annual sales volume ('+S.unit+'/year)',min_value=0.,value=defaults['demand'],key=f'mkt_demand_{i}_{revision}')
+    confirmed=st.checkbox('Confirm scope, price, demand and cost basis for this scenario',key=f'mkt_confirm_{i}_{revision}')
     if confirmed and all(v is not None for v in (price,cap,op,unitcost,demand)) and demand>0:
      trial={**base,'utilization':min(base['utilization'],demand/base['capacity']),'price':price,'infrastructure':base['infrastructure']+cap,'overhead':base['overhead']+op,'other':base['other']+unitcost}
      mm=calculate(trial)[0]
@@ -1347,7 +1365,7 @@ elif S.step==5:
    else:st.warning('No fully scored economically viable market scenario established.')
    S.done['market_matrix']=matrix
   if comparisons:
-   st.dataframe(pd.DataFrame(comparisons)[['Application','Additional CAPEX','Additional fixed OPEX','Additional unit OPEX','Addressable demand','Annual output','Selling price','MSP, NPV=0 (OMR/unit)','NPV, project (OMR)','IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)']],hide_index=True)
+   st.dataframe(pd.DataFrame(comparisons).reindex(columns=['Application','Additional CAPEX','Additional fixed OPEX','Additional unit OPEX','Addressable demand','Annual output','Selling price','MSP, NPV=0 (OMR/unit)','NPV, project (OMR)','IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)']),hide_index=True)
    S.done['market_comparisons']=comparisons
   if S.done.get('selected_market'):st.write('Selected market:',S.done['selected_market'].get('name'))
   st.caption('Sales volume is capped at addressable demand; the model assumes production can be reduced accordingly with installed capital and fixed costs unchanged. Unverified inputs are not scored. Downstream conversion to a different product requires a separate engineering basis.')
