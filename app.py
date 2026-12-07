@@ -456,26 +456,54 @@ if S.step==0:
 elif S.step==1:
  st.subheader('Commercial design basis — before site selection')
  st.caption('Identify target customers, delivery terms and infrastructure before choosing the site. Financial ranking follows cost estimation.')
- if st.button('Research potential markets',key='early_market_research'):
+ weights={'Demand and offtake':30,'Market access':20,'Infrastructure readiness':20,'Commercial maturity':15,'Regulatory readiness':15}
+ if st.button('AI Market Recommendation',key='early_market_research'):
   try:
    rr=research('product end uses domestic Oman export international buyers demand offtake delivery infrastructure')
-   result=ask('Identify potential domestic and export applications for '+S.project+'. Return options array with name, destination, infrastructure, advantages, disadvantages, basis, quote, source_ids. Distinguish candidates from verified facts.',rr)
+   result=ask('Compare actual buyer markets and end uses for '+S.project+'. Exclude alternative production technologies. Return options array with name, channel (Domestic, Export, Mixed domestic and export, or Other), destination, infrastructure, advantages, disadvantages, basis, quote, source_ids, and scores object keyed exactly by '+str(list(weights))+'. Each score must be an object with value 0 to 10 (10 best), basis, exact quote, source_ids. Score only where evidence supports the rating; otherwise null. Do not invent prices or financial feasibility.',rr)
    S.done['market_options']=[{**x,'discovery_status':'Source quote verified' if evidence(x) else 'Unverified candidate — research required'} for x in items(result,'options') if str(x.get('name','')).strip()][:8]
+   S.done['early_matrix_requested']=True
   except Exception as exc:st.warning(str(exc))
  options=S.done.get('market_options',[])
- for opt in options:
-  with st.expander(str(opt.get('name'))):
-   for field in ('destination','infrastructure','advantages','disadvantages','basis'):st.write(field.capitalize(),opt.get(field))
-   st.caption(opt.get('discovery_status','Candidate'));links(evidence(opt))
- choices=['Domestic','Export','Mixed domestic and export','Undetermined']
- channel=st.selectbox('Intended sales channel',choices,index=choices.index(S.done.get('commercial_basis',{}).get('channel','Undetermined')))
- scope=st.text_area('Target customer, delivery terms and required infrastructure',value=S.done.get('commercial_basis',{}).get('scope',''))
+ choices=['Domestic','Export','Mixed domestic and export','Other','Undetermined']
+ if S.done.get('early_matrix_requested'):
+  rows=[]; ranked=[]
+  for opt in options:
+   row={'Market':opt['name']}
+   for criterion,weight in weights.items():
+    item=(opt.get('scores') or {}).get(criterion) or {}
+    v=item.get('value')
+    row[criterion]=float(v) if isinstance(v,(int,float)) and not isinstance(v,bool) and 0<=v<=10 and evidence(item) else None
+   complete=all(row[k] is not None for k in weights)
+   row['Weighted score /10']=sum(row[k]*w for k,w in weights.items())/100 if complete else None
+   rows.append(row)
+   if complete and opt.get('channel') in choices[:-1]:ranked.append((row['Weighted score /10'],opt))
+  with st.expander('AI market trade-off matrix and justification',expanded=True):
+   st.caption('Preliminary commercial screening, not a financial verdict. Weights: '+', '.join(f'{k} {v}%' for k,v in weights.items()))
+   if rows:st.dataframe(pd.DataFrame(rows),hide_index=True)
+   else:st.warning('No market candidates retrieved. Manual selection remains available.')
+   if ranked:
+    score,best=max(ranked,key=lambda x:x[0])
+    st.success(f"Recommended among fully scored candidates: {best['name']} · {score:.2f}/10")
+    st.write(best.get('basis',''))
+    if st.button('Use AI recommended market'):
+     S['early_channel']=best['channel'];S['early_scope']=str(best.get('destination',''))+'; '+str(best.get('infrastructure',''));st.rerun()
+   else:st.info('Insufficient verified evidence for a weighted recommendation. Missing scores are not treated as zero.')
+   for opt in options:
+    with st.expander(str(opt.get('name'))):
+     for field in ('destination','infrastructure','advantages','disadvantages','basis'):st.write(field.capitalize(),opt.get(field))
+     for criterion,item in (opt.get('scores') or {}).items():
+      if isinstance(item,dict):
+       st.write(criterion+': '+str(item.get('basis','')));links(evidence(item))
+     st.caption(opt.get('discovery_status','Candidate'));links(evidence(opt))
+ channel=st.selectbox('Intended sales channel',choices,index=choices.index(S.done.get('commercial_basis',{}).get('channel','Undetermined')),key='early_channel')
+ scope=st.text_area('Target customer, delivery terms and required infrastructure',value=S.done.get('commercial_basis',{}).get('scope',''),key='early_scope')
  if st.button('Approve preliminary commercial basis',type='primary'):
   previous=S.done.get('commercial_basis')
   current={'channel':channel,'scope':scope}
   if previous!=current:
    for k in list(S.done):
-    if k not in ('market_options','commercial_basis'):S.done.pop(k,None)
+    if k not in ('market_options','commercial_basis','early_matrix_requested'):S.done.pop(k,None)
    S.a={};S.basis={};S.site=None;S.route=None;S.pop('investment_draft',None);S.pop('location_attempted',None)
   S.done['commercial_basis']=current
   go(2)
