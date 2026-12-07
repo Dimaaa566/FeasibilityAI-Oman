@@ -779,7 +779,7 @@ elif S.step==3:
   with st.expander('Published project-wide investment comparisons'):
    st.caption('Use these comparisons to check scope and order of magnitude. They are separate from approved financial inputs.')
    st.dataframe(pd.DataFrame(benchmarks),hide_index=True)
- if 'price' not in proposed and 'price' not in S.done.get('additional_cost_evidence',{}) and S.get('case') not in cases:
+ if False: # Legacy trade-price adoption disabled in MSP-first workflow.
   comparisons=export_price_comparisons(S.project,S.unit,S.sources,hs_codes)
   if comparisons:
    with st.expander('Public export prices for comparison'):
@@ -793,6 +793,9 @@ elif S.step==3:
      st.rerun()
  proposed.update(S.done.get('additional_cost_evidence',{}))
  proposed.update(S.done.get('approved_estimates',{}))
+ # A zero revenue placeholder is not a market price or a missing cost.
+ if S.get('case') not in cases:
+  proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only; select a researched market scenario in stage 6.','links':[]}
  active_units=legacy_units if S.get('case') in cases else units
  table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence')} for k,u in active_units.items()]
  with st.expander('Research observations by parameter'):
@@ -829,7 +832,7 @@ elif S.step==3:
   seed=dict(previous.get('seed',{}))
   market=export_price_comparisons(S.project,S.unit,S.sources,hs_codes)
   if 'price' in missing and len(market)==1:
-   seed['price']={**market[0]}
+   pass # Trade values remain comparators only.
   if 'interest' in missing and lending:
    seed['interest']={'value':lending['lending_benchmark']['rate'],
                     'status':'Engineering estimate — market lending proxy',
@@ -901,7 +904,7 @@ elif S.step==3:
     from research import trade_report_excerpts
     trade_rows=register_evidence(trade_report_excerpts(payload['trade_hs']),[])
     offers=export_price_comparisons(S.project,S.unit,trade_rows)
-    if len(offers)==1:state['seed']['price']=offers[0]
+    # Trade values remain comparators only.
    for key in keys:
     state['trace'].setdefault(key,{}).update({'batch':batch,'sources_considered':[row['id'] for row in excerpts],
       'interpretation':'Operand recipe' if key in equations else 'Input supplied' if key in state['recipes'] or key in state['seed'] else 'Batch returned no applicable numerical input'})
@@ -996,6 +999,8 @@ elif S.step==3:
    else:proposed.update(overrides)
    if invalid:st.error('Invalid numeric inputs: '+', '.join(invalid))
  else:invalid=[]
+ if S.get('case') not in cases:
+  proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only; not a commercial selling price.','links':[]}
  applicability_errors=validate_not_applicable(proposed)
  for message in applicability_errors:st.error(message)
  missing=[k for k in active_units if k not in proposed]
@@ -1166,7 +1171,7 @@ elif S.step==4:
    st.write(f"{item['label']} · {item['value']:,.2f} OMR/{S.unit} · trade unit value")
    st.caption(item['basis'])
    for url in item['links']:st.markdown(f'[Trade source]({url})')
-   if reviewed and st.button('Approve this trade price',key='adopt_market_'+item['label']):
+   if reviewed and st.button('Use trade value as hypothetical scenario',key='adopt_market_'+item['label']):
     S.a={**reviewed,'price':item['value']}
     S.basis={**S.basis,'price':item}
     for key in ('scenarios','sensitivity','recommendations','alternatives'):S.done.pop(key,None)
@@ -1211,7 +1216,8 @@ elif S.step==4:
    return 'Unreached' if value is None else f'{value:,.{decimals}f}'
   p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
   message=f"Project NPV is OMR {p:,.0f}. Current selling-price scenario is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
-  if p<0:st.error('Preliminary verdict · Economically unfavorable under current inputs. '+message)
+  if price==0:st.info('Market price pending. NPV at zero revenue is not a commercial feasibility verdict. Use the MSP to screen market alternatives.')
+  elif p<0:st.error('Preliminary verdict · Economically unfavorable under current inputs. '+message)
   else:st.success('Preliminary verdict · Nonnegative project NPV under approved inputs. '+message)
   for group in [
    [('Project NPV · OMR','NPV, project (OMR)',0),('Project IRR · %','IRR, project (%)',2),('Year 1 project ROI · %','ROI, year 1 project (%)',2)],
