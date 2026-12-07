@@ -71,3 +71,28 @@ def test_location_comparison_marks_missing_evidence():
     assert row['Missing inputs']
     assert 'Partial' in row['Status']
     assert row['Screening NPV (OMR)']==pytest.approx(calculate({**base,'land':0})[0]['NPV, project (OMR)'])
+
+
+def test_optional_early_market_matrix_and_apply():
+    from streamlit.testing.v1 import AppTest
+    from pathlib import Path
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
+    state=app.session_state
+    state['step']=1
+    state['project']='Market matrix test'
+    state['unit']='tonne'
+    quote='Documented buyer demand and commercial infrastructure available.'
+    state['sources']=[{'id':'S1','title':'Test evidence','url':'https://example.org/test','kind':'test','text':quote}]
+    score={'value':8,'basis':'Test rating','quote':quote,'source_ids':['S1']}
+    option={'name':'Export test','channel':'Export','destination':'Test buyer','infrastructure':'Storage','scores':{k:score for k in ['Demand and offtake','Market access','Infrastructure readiness','Commercial maturity','Regulatory readiness']}}
+    state['done']={'market_options':[option]}
+    app.run()
+    assert not list(app.exception)
+    assert not any(b.label=='Use AI recommended market' for b in app.button)
+    state['done']['early_matrix_requested']=True
+    app.run()
+    assert not list(app.exception)
+    next(b for b in app.button if b.label=='Use AI recommended market').click().run()
+    assert not list(app.exception)
+    assert app.selectbox(key='early_channel').value=='Export'
+    assert 'Storage' in app.text_area(key='early_scope').value
