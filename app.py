@@ -1313,7 +1313,7 @@ elif S.step==5:
     if st.button('Research this application and its costs',key=f'mkt_research_{i}'):
      try:
       rr=research(str(opt.get('name'))+' '+str(opt.get('destination'))+' '+S.site+' actual offtake selling price incremental infrastructure capital operating cost market demand')
-      prompt='For '+S.project+' at '+str(base.get('capacity'))+' '+S.unit+'/year, assess '+str(opt.get('name'))+'. Return fields price, cap, op, unitcost, demand each as object value, unit, basis, quote, source_ids. Only explicit comparable OMR per product unit, OMR incremental installed capital, OMR/year fixed costs, OMR/unit variable costs and addressable annual demand in project units/year respectively; null if unavailable. Do not use production cost as price or conventional product as certified green price. Do not assume zero. Return scores object with Demand, Commercial readiness, Infrastructure readiness, Safety and regulation, Offtake stability; each object value 0 to 10, basis, quote, source_ids. Higher is better; null if unsupported.'
+      prompt='For '+S.project+' at '+str(base.get('capacity'))+' '+S.unit+'/year, assess '+str(opt.get('name'))+'. Return fields price, cap, op, unitcost, demand each as object value, unit, basis, quote, source_ids. Quote the actual numerical value and its unit verbatim; do not convert currencies or units in this extraction. Only explicit comparable OMR per product unit, OMR incremental installed capital, OMR/year fixed costs, OMR/unit variable costs and addressable annual demand in project units/year respectively; null if unavailable. Do not use production cost as price or conventional product as certified green price. Do not assume zero. Return scores object with Demand, Commercial readiness, Infrastructure readiness, Safety and regulation, Offtake stability; each object value 0 to 10, basis, quote, source_ids. Higher is better; null if unsupported.'
       data=ask(prompt,rr)
       S.done.setdefault('market_research',{})[str(opt.get('name'))]=data
      except Exception as exc:st.error(str(exc))
@@ -1326,6 +1326,7 @@ elif S.step==5:
      v=item.get('value')
      expected={'price':'OMR/'+S.unit,'cap':'OMR','op':'OMR/year','unitcost':'OMR/'+S.unit,'demand':S.unit+'/year'}[field]
      if item.get('unit')!=expected or isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<0:return None
+     if not numeric_quote(v,str(item.get('quote',''))):return None
      st.caption(field+' · '+str(item.get('basis','')));links(evidence(item))
      return float(v)
     defaults={k:market_value(k) for k in ('price','cap','op','unitcost','demand')}
