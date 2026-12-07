@@ -20,7 +20,7 @@ def calculate(a):
  project=[-tci]; equity=[-(tci-debt)]; rows=[]; profits=[]
  for y in range(1,n+1):
   dep_year=dep if y<=life else 0.0
-  interest=balance*a['interest'] if y<=term else 0; principal=min(balance,max(0,payment-interest)) if y<=term else 0; balance-=principal; ebit=revenue-variable-fixed-dep_year; rate=0 if y<=a['tax_holiday'] else a['tax']; tax=max(0,ebit)*rate; equity_tax=max(0,ebit-interest)*rate; profit=ebit-interest-equity_tax; profits.append(profit); recovery=a['working_capital'] if y==n else 0; p=ebit-tax+dep_year+recovery; e=profit+dep_year-principal+recovery; project.append(p);equity.append(e);rows.append(dict(year=y,revenue=revenue,variable=variable,fixed=fixed,depreciation=dep_year,interest=interest,principal=principal,tax=equity_tax,net_profit=profit,project_cash=p,equity_cash=e,cumulative=sum(project)))
+  interest=balance*a['interest'] if y<=term else 0; principal=min(balance,max(0,payment-interest)) if y<=term else 0; balance-=principal; ebit=revenue-variable-fixed-dep_year; rate=0 if y<=a['tax_holiday'] else a['tax']; tax=max(0,ebit)*rate; equity_tax=max(0,ebit-interest)*rate; profit=ebit-interest-equity_tax; profits.append(profit); recovery=a['working_capital'] if y==n else 0; p=ebit-tax+dep_year+recovery; e=profit+dep_year-principal+recovery; project.append(p);equity.append(e);rows.append(dict(year=y,revenue=revenue,variable=variable,fixed=fixed,depreciation=dep_year,interest=interest,principal=principal,tax=equity_tax,project_tax=tax,gross_operating_surplus=revenue-variable-fixed,operating_profit=ebit,working_capital_recovery=recovery,net_profit=profit,project_cash=p,equity_cash=e,cumulative=sum(project)))
  def payback(flows,rate):
   total=flows[0]
   for y,f in enumerate(flows[1:],1):
@@ -40,3 +40,20 @@ def calculate(a):
  msp=0.0 if npv_price(0)>=0 else (lo+hi)/2
  irr=float(nf.irr(project)); margin=a['price']+a['byproduct']-variable_unit
  return {'TCI (OMR)':tci,'Annual fixed OPEX (OMR)':fixed,'Annual variable OPEX (OMR)':variable,'Annual revenue (OMR)':revenue,'Annual by-product revenue (OMR)':q*a['byproduct'],'Initial debt (OMR)':debt,'Initial equity (OMR)':tci-debt,'Annual tax, year 1 (OMR)':rows[0]['tax'],'Annual net profit, year 1 (OMR)':profits[0],'Unit production cost (OMR/unit)':(variable+fixed+dep)/q,'MSP, NPV=0 (OMR/unit)':msp,'NPV, project (OMR)':float(nf.npv(d,project)),'IRR, project (%)':irr*100 if math.isfinite(irr) else None,'ROI, year 1 project (%)':100*(revenue-variable-fixed-dep-max(0,revenue-variable-fixed-dep)*(0 if a['tax_holiday'] else a['tax']))/tci,'Simple payback (years)':payback(project,0),'Discounted payback (years)':payback(project,d),'Break-even output (units/year)':(fixed+dep)/margin if margin>0 else None,'Equity NPV (OMR)':float(nf.npv(d,equity)),'Annual output':q},rows
+
+
+def cashflow_timeline(metrics, rows):
+    """Present the existing year-zero convention without shifting operating rows."""
+    investment = metrics['TCI (OMR)']
+    equity = metrics['Initial equity (OMR)']
+    timeline = [dict.fromkeys(rows[0], 0)]
+    timeline[0].update(year=0, phase='Construction', project_cash=-investment,
+                       equity_cash=-equity, cumulative=-investment,
+                       cumulative_equity=-equity, initial_investment=investment,
+                       debt_draw=metrics['Initial debt (OMR)'])
+    running = -equity
+    for index, row in enumerate(rows):
+        running += row['equity_cash']
+        timeline.append({**row, 'phase':'Operation and terminal' if index==len(rows)-1 else 'Operation',
+                         'cumulative_equity':running,'initial_investment':0,'debt_draw':0})
+    return timeline

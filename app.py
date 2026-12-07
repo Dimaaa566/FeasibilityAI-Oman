@@ -260,7 +260,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.9 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.9.0 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -1136,12 +1136,70 @@ elif S.step==3:
    go(4)
   except Exception as e:st.error(str(e))
 elif S.step==4:
- m,rows=metrics(S.a);show(m)
- if m:st.line_chart(pd.DataFrame(rows).set_index('year')[['project_cash','equity_cash','cumulative']])
+ from economics import cashflow_timeline
+ from investment_preview import comparable_hs_codes
+ from research import trade_report_excerpts
+ reviewed=dict(S.a)
+ price_basis=S.basis.get('price',{})
+ st.caption(f'{S.project} · {S.site} · {S.route or "Process route pending"}')
+ market_key=f'economic_market_{S.project}_{S.site}_{S.unit}'
+ with st.expander('Selling price evidence and scenarios'):
+  st.write(f"Approved price basis · {price_basis.get('basis','No approved price')}")
+  for url in price_basis.get('links',[]):st.markdown(f'[Approved price source]({url})')
+  st.caption('Customs observations are trade unit values. Production-cost proxies are modeled costs. Signed offtake terms require separate evidence.')
+  if st.button('Research Oman market price observations'):
+   codes=comparable_hs_codes(S.get('project_definition',{}).get('product') or S.project)
+   with st.spinner('Checking public trade observations…'):
+    rr=research('Oman selling price market offtake contract unit value exports')
+    rr+=register_evidence(trade_report_excerpts(codes),[])
+    S[market_key]=export_price_comparisons(S.project,S.unit,rr,codes)
+   if not S[market_key]:st.info('No comparable volume-and-value observation was verified. The approved screening price remains available.')
+  for item in S.get(market_key,[]):
+   st.write(f"{item['label']} · {item['value']:,.2f} OMR/{S.unit} · trade unit value")
+   st.caption(item['basis'])
+   for url in item['links']:st.markdown(f'[Trade source]({url})')
+   if reviewed and st.button('Approve this trade price',key='adopt_market_'+item['label']):
+    S.a={**reviewed,'price':item['value']}
+    S.basis={**S.basis,'price':item}
+    for key in ('scenarios','sensitivity','recommendations','alternatives'):S.done.pop(key,None)
+    st.rerun()
+ m,rows=metrics(reviewed)
+ if m:
+  def formatted(value,decimals=0):
+   return 'Unreached' if value is None else f'{value:,.{decimals}f}'
+  p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
+  message=f"Project NPV is OMR {p:,.0f}. Approved selling-price basis is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
+  if p<0:st.warning('Preliminary verdict · Economically unfavorable under approved inputs. '+message)
+  else:st.success('Preliminary verdict · Nonnegative project NPV under approved inputs. '+message)
+  for group in [
+   [('Project NPV · OMR','NPV, project (OMR)',0),('Project IRR · %','IRR, project (%)',2),('Year 1 project ROI · %','ROI, year 1 project (%)',2)],
+   [('Simple payback · years','Simple payback (years)',2),('Discounted payback · years','Discounted payback (years)',2),(f'Minimum selling price · OMR/{S.unit}','MSP, NPV=0 (OMR/unit)',2)],
+   [('Equity NPV at project rate · OMR','Equity NPV (OMR)',0),('Year 1 net profit · OMR','Annual net profit, year 1 (OMR)',0),(f'Break-even output · {S.unit}/year','Break-even output (units/year)',0)]]:
+   for col,(label,key,digits) in zip(st.columns(3),group):col.metric(label,formatted(m[key],digits))
+  if m['Break-even output (units/year)'] is None:st.warning('Break-even is unattainable at the approved selling price because contribution per unit is nonpositive.')
+  elif m['Break-even output (units/year)']>reviewed['capacity']:st.warning('Break-even exceeds the installed design capacity.')
+  st.caption('Preliminary assumptions and excluded costs can change the verdict. Review the approved price, investment scope and tax basis below.')
+  timeline=pd.DataFrame(cashflow_timeline(m,rows)).set_index('year')
+  st.subheader('Annual cash flow · OMR')
+  st.line_chart(timeline[['project_cash','equity_cash']].rename(columns={'project_cash':'Project','equity_cash':'Equity'}))
+  st.subheader('Cumulative cash flow · OMR')
+  st.line_chart(timeline[['cumulative','cumulative_equity']].rename(columns={'cumulative':'Project','cumulative_equity':'Equity'}))
+  with st.expander('Annual cash flow and financial indicators'):
+   st.dataframe(pd.DataFrame(m.items(),columns=['Indicator','Value']),hide_index=True)
+   st.dataframe(timeline)
+  with st.expander('Equations, tax treatment and approved assumptions'):
+   st.write('Year zero contains construction capital and working capital, with debt drawn once. The terminal year recovers working capital. Project cash excludes financing. Equity cash includes debt service and models interest deductibility.')
+   st.write('Revenue = output × total unit revenue. Operating surplus = revenue − variable and fixed cash OPEX. EBIT deducts depreciation. Project NPV discounts unlevered after-tax cash flows. The minimum selling price solves project NPV = 0. Accounting break-even covers fixed cash costs and depreciation.')
+   st.write('Straight-line depreciation is a screening assumption. Oman tax depreciation is asset-specific. No automatic incentive, loss carryforward, salvage proceeds, construction-period interest or staged construction schedule is modeled. Offshore transport and external infrastructure may be excluded by the investment scope.')
+   st.markdown('[Oman Tax Authority rates](https://tms.taxoman.gov.om/portal/tax-rate) · [Oman Income Tax Law](https://taxoman.gov.om/portal/documents/20126/1455220/income%2Btax%2Blaw%2Benglish.pdf)')
+   for key,row in S.basis.items():
+    st.write(f"{key} · {row.get('value')} · {row.get('status','')} · {row.get('basis','')}")
+    for url in row.get('links',[]):st.markdown(f'[Source]({url})')
  else:
   st.warning('Economic indicators are unavailable because required inputs are missing or invalid.')
   gaps=[{'Input':key,'Unit':unit} for key,unit in units.items() if key not in S.basis]
-  if gaps:st.dataframe(pd.DataFrame(gaps),hide_index=True)
+  if gaps:
+   with st.expander('Unresolved economic inputs'):st.dataframe(pd.DataFrame(gaps),hide_index=True)
  if st.button('Continue to sensitivity & risk',type='primary'):go(5)
 elif S.step==5:
  m,_=metrics(S.a);sc=[]
