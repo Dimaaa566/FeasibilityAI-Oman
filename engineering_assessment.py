@@ -191,10 +191,10 @@ def diagram(profile, selected, detailed=False):
     else:
         names=['Water treatment',names[0],*(names[2:] if profile=='ammonia' else []),'Product storage']
         if detailed:names=['Water polishing',*names[1:-1],'Product conditioning','Product storage / export']
-    nodes=[f'n{i} [label={json.dumps(name)}]' for i,name in enumerate(names)]
+    nodes=[f'n{i} [label={json.dumps(name, ensure_ascii=False)}]' for i,name in enumerate(names)]
     edges=[f'n{i} -> n{i+1}' for i in range(len(names)-1)]
     if detailed and profile=='ammonia':
-        nodes.append(f'nitrogen [label={json.dumps(selected["Nitrogen separation"]["name"])}]')
+        nodes.append(f'nitrogen [label={json.dumps(selected["Nitrogen separation"]["name"], ensure_ascii=False)}]')
         edges.extend(['air -> nitrogen [label="Air"]','nitrogen -> n2 [label="N₂"]'])
     if detailed and profile in ('ammonia','hydrogen'):
         edges.extend(['power -> n1 [label="Electricity"]','n1 -> oxygen [label="O₂"]'])
