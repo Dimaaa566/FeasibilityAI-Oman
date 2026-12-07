@@ -1,6 +1,7 @@
 import streamlit as st, pandas as pd, json, math, re
 from pathlib import Path
 from economics import calculate
+from engineering_assessment import profile_for
 from engineering_fallback import calculate_recipes, recipe_map, fixed_recipes
 from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, export_price_comparisons, mass_capacity, normalize_observation, scoped_ratio
 from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
@@ -259,7 +260,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.6 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.7 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -536,12 +537,108 @@ elif S.step==1:
   confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.',key=f'location-confirm-{site}')
   if st.button('Approve location & continue',type='primary',disabled=not confirmed or not alternative_ok):
    if S.site!=site:
-    for k in ['engineering','engineering_v55','engineering_v570','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
+    for k in ['engineering','engineering_v55','engineering_v570','engineering_v587','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
     S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    locations_state['approved']={'name':site,'basis':'User approved preliminary location',
        'economic_parameters':choice['economic_parameters'],
        'alternative_risks_acknowledged':bool((alternate or unassessed) and alternative_ok)}
    S.site=site;S.location_supported=False;go(2)
+elif S.step==2 and profile_for(S.get('project_definition',{}).get('product') or S.project):
+ from engineering_assessment import comparison_rows, diagram, sizing, stage_options, CBO, IEA
+ from location_screen import search
+ from urllib.parse import urlsplit
+ profile=profile_for(S.get('project_definition',{}).get('product') or S.project)
+ stages=stage_options(profile)
+ recommendation={'ammonia':'Renewable electrolysis + nitrogen separation + Haber–Bosch',
+                 'hydrogen':'Renewable water electrolysis',
+                 'brick':'Continuous fired-clay line with kiln heat recovery'}[profile]
+ rationale={'ammonia':'Mature low-temperature electrolysis and a high-purity nitrogen supply support a commercial synthesis loop. Duqm has a documented Oman project precedent.',
+            'hydrogen':'Alkaline electrolysis offers established industrial service and a lower published capital-cost band than PEM. Compare renewable-power variability before selection.',
+            'brick':'Vacuum extrusion and continuous tunnel firing fit repeat production. Recovered kiln heat can supply the dryer, subject to the heat balance.'}[profile]
+ st.success('Recommended pathway · '+recommendation)
+ st.caption(rationale)
+ def research_engineering():
+  with st.spinner('Checking live Oman and international engineering evidence…'):
+   queries=[f'{S.project} {S.site} Oman production technology engineering utilities equipment',
+            f'{S.project} ' + ' '.join(stages) + ' technology readiness TRL efficiency cost benchmark report']
+   records,errors=search(queries,timeout=15)
+   material=register_evidence(records,errors)
+   trusted=[r for r in material if (urlsplit(r['url']).hostname or '').endswith(
+       ('.gov.om','.gov','.edu','iea.org','irena.org','madayn.om','hydrom.om','europa.eu'))]
+   if not trusted:return {'claims':[],'articles':material[:8]}
+   try:
+    p=hydrate_passages(ask(f'Compare commercially relevant production pathways and stage technologies for {S.project} at {S.site}. '
+      'Return claims array with answer, passage_id and exact quote. Include numerical TRL only if the passage gives it, '
+      'and state the TRL scale. Report consequential technical or cost differences. Keep each claim under 45 words.',trusted[:12]),trusted[:12])
+   except RuntimeError:p={}
+   return {'claims':[c for c in items(p,'claims') if evidence(c)],'articles':trusted[:8]}
+ if not S.get('manual') and not S.get('engineering_attempted'):
+  S.engineering_attempted=True
+  run_once('engineering_v587',research_engineering)
+ researched=S.done.get('engineering_v587') or {}
+ st.dataframe(pd.DataFrame(comparison_rows(profile,stages)),hide_index=True,width='stretch')
+ st.caption('¹ Combined dryer and kiln benchmark for facing bricks and roof tiles. ² Installed synthesis plus air separation; electrolysis excluded. TRL mapped means IEA-style market uptake 9–10 is shown as 9 on the requested scale.')
+ selected={}
+ for stage,options in stages.items():
+  key=f'engineering_technology_{S.project}_{S.site}_{stage}'
+  existing=S.done.get('engineering',{}).get('selected_route',{}).get('stage_technologies',{}).get(stage)
+  names=[o['name'] for o in options]
+  choice=st.selectbox(stage,names,index=names.index(existing) if existing in names else 0,key=key)
+  selected[stage]=next(o for o in options if o['name']==choice)
+  if choice!=names[0]:st.warning(f'{stage} alternative · {selected[stage]["warning"]}')
+ approved=S.get('project_definition',{}).get('approved_inputs',{})
+ storage=st.number_input('Product storage buffer (hours, optional)',min_value=0.,value=None,
+                         key=f'engineering_storage_{S.project}_{S.site}')
+ parameters={}
+ with st.expander('Optional measured design inputs'):
+  if profile=='brick':
+   y=st.number_input('Dry clay-to-product yield (%)',min_value=0.,max_value=100.,value=None)
+   if y:parameters['dry_yield']=y/100
+   parameters['forming_water']=st.number_input('Net added water (kg/kg dry feed)',min_value=0.,value=None,format='%.4f')
+   lhv=st.number_input('Natural gas lower heating value (MJ/m³)',min_value=0.,value=None)
+   if lhv:parameters['gas_lhv']=lhv/1000
+  else:
+   recovery=st.number_input('Overall process-water recovery (%)',min_value=0.,max_value=100.,value=None)
+   if recovery:parameters['water_recovery']=recovery/100
+ quantities,transfers=sizing(profile,selected,S.capacity,S.unit,approved.get('hours',{}).get('value'),
+                            approved.get('utilization',{}).get('value',0),storage,S.site,parameters)
+ st.subheader('Preliminary material and utility basis')
+ st.dataframe(pd.DataFrame([{'Quantity':q['quantity'],'Value':f"{q['value']:,.3f}".rstrip('0').rstrip('.') if q['value'] is not None else 'Input required',
+                             'Unit':q['unit']} for q in quantities]),hide_index=True,width='stretch')
+ with st.expander('Conceptual BFD and PFD'):
+  st.caption('Conceptual process sequence and major streams. Detailed design requires stream conditions, equipment verification and safety review.')
+  st.write('Block flow diagram')
+  st.graphviz_chart(diagram(profile,selected))
+  st.write('Process flow diagram')
+  st.graphviz_chart(diagram(profile,selected,detailed=True))
+ with st.expander('Engineering references, assumptions and calculations'):
+  st.caption('International benchmark costs retain the published basis. USD ÷ 2.6008 converts to OMR. No cost-year escalation is applied without an applicable index. Avoid adding air-separation costs to the combined synthesis benchmark.')
+  urls=list(dict.fromkeys([CBO,IEA+'#page=6']+[u for options in stages.values() for o in options for u in o['sources']]))
+  for url in urls:st.markdown(f'[{urlsplit(url).hostname} · engineering source]({url})')
+  for q in quantities:st.write(f"**{q['quantity']}** · {q['basis']}")
+  for claim in researched.get('claims',[]):
+   st.write(claim.get('answer'));links(evidence(claim))
+  if researched.get('articles'):links(researched['articles'])
+  elif not S.get('manual'):st.caption('No live excerpt could be retained. Published screening references remain available above.')
+ if not S.get('manual') and st.button('Retry engineering research'):
+  S.done.pop('engineering_v587',None);S.pop('engineering_attempted',None);st.rerun()
+ confirmed=st.checkbox('I reviewed these engineering quantities and their limitations.')
+ if st.button('Approve engineering assessment',type='primary',disabled=not confirmed):
+  choices={stage:o['name'] for stage,o in selected.items()}
+  route={'name':recommendation+' · '+', '.join(choices.values()),'site':S.site,'stage_technologies':choices,
+         'technology_choices':list(choices.values()),'basis':rationale,'equipment':list(choices.values()),
+         'process_blocks':list(choices.values()),'quantities':quantities,'engineering_transfer':transfers,
+         'resource_requirements':[],'bfd':diagram(profile,selected),'pfd':diagram(profile,selected,True)}
+  if S.done.get('engineering',{}).get('selected_route')!=route:
+   for key in ('investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
+  S.route=route['name'];S.route_supported=all(o==stages[k][0] for k,o in selected.items())
+  S.done['engineering']={'selected_route':route,'stages':comparison_rows(profile,stages),'research':researched}
+ saved=S.done.get('engineering',{}).get('selected_route',{})
+ if (saved.get('stage_technologies')=={k:o['name'] for k,o in selected.items()}
+     and saved.get('quantities')==quantities and saved.get('site')==S.site):
+  st.success('Engineering basis saved for Investment Estimation.')
+  if st.button('Continue to Investment Estimation'):go(3)
 elif S.step==2:
  def engineering():
   rr=research('greenfield commercial manufacturing process technology alternatives equipment efficiency technical review')
@@ -632,6 +729,8 @@ elif S.step==3:
   if approved_location.get('name')==S.site:
    out.update(location_proposals(approved_location))
   selected=S.done.get('engineering',{}).get('selected_route',{})
+  if selected.get('site')==S.site:
+   out.update(selected.get('engineering_transfer',{}))
   for item in items(selected,'resource_requirements'):
    key=item.get('key')
    if key not in ('energy','water','gas'):continue
