@@ -55,7 +55,7 @@ def test_adopting_reviewed_draft_commits_session_state():
 
     app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
     state=app.session_state
-    state['step']=3
+    state['step']=4
     state['project']='Industrial screening interaction test'
     state['capacity']=1000
     state['unit']='tonne'

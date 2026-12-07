@@ -2,7 +2,7 @@ name: FeasibilityAI Automated Tests
 
 on:
   push:
-    branches: [main, v6-market-optimization, v6-1-market-repair]
+    branches: [main, v6-market-optimization, v6-1-market-repair, v6-2-feasibility-optimization]
   workflow_dispatch:
 
 permissions:
