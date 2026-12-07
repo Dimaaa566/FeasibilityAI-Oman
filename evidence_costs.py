@@ -222,7 +222,7 @@ _TRADE_HEADLINE = re.compile(
     rf"Oman exports of (.+?) was \$({NUMBER})K and quantity ({NUMBER})\s*Kg\b", re.I)
 
 
-def export_price_comparisons(project, target_unit, records):
+def export_price_comparisons(project, target_unit, records, compatible_codes=()):
     """Read public trade unit values as opt-in, broad market comparisons."""
     from urllib.parse import urlsplit
 
@@ -250,7 +250,7 @@ def export_price_comparisons(project, target_unit, records):
         period,code=path.groups()
         product,usd_thousand,kg=quote.groups()
         overlap=product_terms & terms(product)
-        if len(overlap)<2:
+        if len(overlap)<2 and code not in compatible_codes:
             continue
         value=float(usd_thousand.replace(',',''))
         quantity=float(kg.replace(',',''))
@@ -261,7 +261,7 @@ def export_price_comparisons(project, target_unit, records):
             unit_value*=1000
         matches.setdefault(code,{})[period]={'value':unit_value,'period':period,'label':f'{period} · HS {code} · {product}',
             'status':'Engineering estimate — adopted export unit-value proxy',
-            'basis':f'{period} Oman exports, HS {code}. USD {value*1000:,.0f} ÷ {quantity:,.0f} kg, converted at the CBO peg to OMR/{target_unit}. Aggregate customs value, sensitive to product mix and sales terms. Confirm product match and adjust to ex-works terms.',
+            'basis':f'{period} Oman exports, HS {code}. USD {value*1000:,.0f} ÷ {quantity:,.0f} kg, converted at the CBO peg to OMR/{target_unit}. Aggregate customs value, sensitive to product mix and sales terms. This trade classification does not distinguish renewable production or establish a green premium. Confirm product match and adjust to ex-works terms.',
             'quote':quote[0],'links':[row['url'],CBO_PEG]}
     offers=[]
     for periods in matches.values():

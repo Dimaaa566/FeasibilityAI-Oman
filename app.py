@@ -260,7 +260,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.7 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.8.8 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -537,7 +537,7 @@ elif S.step==1:
   confirmed=st.checkbox('I understand that site suitability, utility capacity and permits require independent verification.',key=f'location-confirm-{site}')
   if st.button('Approve location & continue',type='primary',disabled=not confirmed or not alternative_ok):
    if S.site!=site:
-    for k in ['engineering','engineering_v55','engineering_v570','engineering_v587','investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
+    for k in ['engineering','engineering_v55','engineering_v570','engineering_v587','investment','investment_v54','investment_v55','investment_v588','investment_review','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity']:S.done.pop(k,None)
     S.a={};S.basis={};S.route=None;S.pop('engineering_attempted',None);S.pop('investment_draft',None);S.pop('scenario_draft',None)
    locations_state['approved']={'name':site,'basis':'User approved preliminary location',
        'economic_parameters':choice['economic_parameters'],
@@ -630,7 +630,7 @@ elif S.step==2 and profile_for(S.get('project_definition',{}).get('product') or 
          'process_blocks':list(choices.values()),'quantities':quantities,'engineering_transfer':transfers,
          'resource_requirements':[],'bfd':diagram(profile,selected),'pfd':diagram(profile,selected,True)}
   if S.done.get('engineering',{}).get('selected_route')!=route:
-   for key in ('investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   for key in ('investment','investment_v54','investment_v55','investment_v588','investment_review','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
   S.route=route['name'];S.route_supported=all(o==stages[k][0] for k,o in selected.items())
   S.done['engineering']={'selected_route':route,'stages':comparison_rows(profile,stages),'research':researched}
@@ -697,7 +697,7 @@ elif S.step==2:
   confirmed=st.checkbox('I reviewed the route, source excerpts and equipment limitations.')
   if st.button('Approve route & continue',type='primary',disabled=not confirmed):
    if S.route!=r['name'] or S.done.get('engineering',{}).get('selected_route')!=r:
-    for key in ('investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+    for key in ('investment','investment_v54','investment_v55','investment_v588','investment_review','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
     S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
    S.route=r['name'];S.route_supported=bool(evidence(r) and set(str(x).casefold() for x in (r.get('technology_choices') if isinstance(r.get('technology_choices'),list) else []) if x) & {str(x['Technology']).casefold() for x in comparisons});S.done['engineering']={**result,'selected_route':r};go(3)
  else:st.warning('No documented route found.');
@@ -708,10 +708,13 @@ elif S.step==2:
   manual_blocks=st.text_area('Process stages, one per line')
   manual_equipment=st.text_area('Equipment, one item per line')
   if st.form_submit_button('Use provisional route') and manual_route.strip():
-   for key in ('investment','investment_v54','investment_v55','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
+   for key in ('investment','investment_v54','investment_v55','investment_v588','investment_review','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
    S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
    S.route=manual_route.strip();S.route_supported=False;S.done['engineering']={**result,'selected_route':{'name':S.route,'basis':'User-provided process route','process_blocks':manual_blocks.splitlines(),'equipment':manual_equipment.splitlines()}};go(3)
 elif S.step==3:
+ from investment_preview import comparable_hs_codes
+ from research import trade_report_excerpts
+ hs_codes=comparable_hs_codes(S.get('project_definition',{}).get('product') or S.project)
  def investment():
 
   out={'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}}
@@ -749,21 +752,31 @@ elif S.step==3:
   with st.spinner('Collecting investment evidence and validating cited values…'):
    project=S.project
    with ThreadPoolExecutor(max_workers=4) as pool:
+    trade=pool.submit(trade_report_excerpts,hs_codes) if hs_codes else None
     snapshots=list(pool.map(lambda q:collect(project,extra=q),topics))
-   rows=list({r['id']:r for results,errors in snapshots for r in register_evidence(results,errors)}.values())
-   rows=list({r['id']:r for r in rows+list(S.sources)}.values())
-   rows.sort(key=lambda r:r.get('kind')!='US DOE full-report extract')
+   if trade:register_evidence(trade.result(),[])
+   groups=[register_evidence(records,errors)[:6] for records,errors in snapshots]
+   # Round-robin keeps capital, operations, market and financing evidence in one request.
+  from itertools import zip_longest
+  ranked=list({r['id']:r for batch in zip_longest(*groups) for r in batch if r}.values())[:16]
+  if ranked:
+   targets=['equipment','installation','construction','engineering','infrastructure','land_capital','working_capital',
+            'raw','tariff','water_price','gas_price','labor','maintenance','logistics','overhead','price','customs','interest']
+   try:
+    out.update(extract([k for k in targets if k not in out],ranked,benchmark_sink=benchmarks,trace=extraction_trace))
+   except RuntimeError as exc:
+    extraction_trace['research']={'extraction':str(exc)}
   return {**out,'_benchmarks':benchmarks,'_extraction_trace':extraction_trace}
- proposed=dict(run_once('investment_v55',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
- proposed.pop('_benchmarks',None)
+ proposed=dict(run_once('investment_v588',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
+ researched_benchmarks=proposed.pop('_benchmarks',[])
  extraction_trace=proposed.pop('_extraction_trace',{})
- benchmarks=investment_comparisons()
+ benchmarks=investment_comparisons()+researched_benchmarks
  if benchmarks:
   with st.expander('Published project-wide investment comparisons'):
    st.caption('Use these comparisons to check scope and order of magnitude. They are separate from approved financial inputs.')
    st.dataframe(pd.DataFrame(benchmarks),hide_index=True)
  if 'price' not in proposed and 'price' not in S.done.get('additional_cost_evidence',{}) and S.get('case') not in cases:
-  comparisons=export_price_comparisons(S.project,S.unit,S.sources)
+  comparisons=export_price_comparisons(S.project,S.unit,S.sources,hs_codes)
   if comparisons:
    with st.expander('Public export prices for comparison'):
     st.caption('Confirm the product and sales terms before adopting a customs unit value as a preliminary selling-price proxy.')
@@ -778,7 +791,7 @@ elif S.step==3:
  proposed.update(S.done.get('approved_estimates',{}))
  st.caption('Published observations and separately approved references. Preliminary screening estimates appear below.')
  active_units=legacy_units if S.get('case') in cases else units
- table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence'),'Basis':proposed.get(k,{}).get('basis',''),'Reference':'; '.join(proposed.get(k,{}).get('links',[]))} for k,u in active_units.items()];st.dataframe(pd.DataFrame(table),hide_index=True)
+ table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence')} for k,u in active_units.items()];st.dataframe(pd.DataFrame(table),hide_index=True)
  missing=[k for k in active_units if k not in proposed]
  lending=next((ref for ref in references if 'lending_benchmark' in ref),None)
  if lending and 'interest' in missing and S.get('case') not in cases:
@@ -809,7 +822,7 @@ elif S.step==3:
   # Benchmarks are conditional proposals until the user adopts the screening basis.
   previous=S.get('investment_draft',{})
   seed=dict(previous.get('seed',{}))
-  market=export_price_comparisons(S.project,S.unit,S.sources)
+  market=export_price_comparisons(S.project,S.unit,S.sources,hs_codes)
   if 'price' in missing and len(market)==1:
    seed['price']={**market[0]}
   if 'interest' in missing and lending:
@@ -1006,6 +1019,71 @@ elif S.step==3:
       S.done.setdefault('additional_cost_evidence',{}).update(found);st.rerun()
      else:st.info('No comparable numerical evidence found for the selected inputs.')
     except Exception as exc:st.warning(str(exc))
+ from investment_preview import cost_breakdown, installed_benchmarks
+ selected_route=S.done.get('engineering',{}).get('selected_route',{})
+ st.subheader('Approved project and engineering basis')
+ st.caption(f'{S.capacity:,.2f}'.rstrip('0').rstrip('.')+f' {S.unit}/year · {S.site} · {S.route}')
+ with st.expander('Imported equipment and engineering quantities'):
+  for equipment in selected_route.get('equipment',[]):st.write(str(equipment))
+  if selected_route.get('quantities'):
+   st.dataframe(pd.DataFrame([{k:q.get(k) for k in ('quantity','value','unit')} for q in selected_route['quantities']]),hide_index=True)
+ package=installed_benchmarks(S.get('project_definition',{}).get('product') or S.project,
+                              selected_route,S.capacity,S.unit)
+ tariff_schedule=next((ref for ref in references if 'electricity_flat_tariff' in ref),None)
+ if tariff_schedule and 'energy' in proposed and 'tariff' not in proposed:
+  volume=S.capacity*proposed.get('utilization',{}).get('value',0)*proposed['energy']['value']
+  if volume>0:
+   st.subheader('Electricity cost comparator')
+   st.caption('Conditional Oman grid benchmark. Confirm service area, voltage, actual contract and renewable sourcing. This comparator is excluded from the approved cost total until adopted.')
+   tariff_rows=[{'Connection':voltage,'Electricity tariff (OMR/kWh)':rate,
+                 'Indicative annual electricity (OMR)':round(volume*rate)}
+                for voltage,rate in tariff_schedule['electricity_flat_tariff'].items()]
+   st.dataframe(pd.DataFrame(tariff_rows),hide_index=True)
+   with st.expander('Electricity comparator basis'):
+    st.write(f"{volume:,.0f} kWh/year × each published tariff. {tariff_schedule['condition']}")
+    st.markdown(f"[Nama Supply tariff schedule]({tariff_schedule['url']})")
+ if package:
+  st.subheader('Installed package screening ranges')
+  st.caption('International comparators on a 2025 basis. Scope includes installed equipment. The ranges are separate from the line-item estimate and are never added to bare equipment or civil costs.')
+  st.dataframe(pd.DataFrame([{k:v for k,v in row.items() if k not in ('source','currency_source','basis')}
+                             for row in package]),hide_index=True)
+  with st.expander('Package formulas and references'):
+   for row in package:
+    st.write(row['Package']+' · '+row['basis'])
+    st.markdown(f"[IEA assumptions]({row['source']}) · [Currency basis]({row['currency_source']})")
+ if extraction_trace:
+  with st.expander('Live research and extraction details'):
+   st.dataframe(pd.DataFrame([{'Input':key,**row} for key,row in extraction_trace.items()]),hide_index=True)
+ budget=S.get('project_definition',{}).get('budget')
+ capital,operating=cost_breakdown(proposed)
+ for label,result,unit in [('Total investment required',capital,'OMR'),('Annual operating costs',operating,'OMR/year')]:
+  st.subheader(label)
+  amount=result['total']
+  if amount is not None:
+   st.metric(unit,f'{amount:,.0f}')
+  elif result['subtotal'] is not None:
+   st.caption(f"Known subtotal: {result['subtotal']:,.0f} {unit}. Total pending {len(result['pending'])} lines.")
+  else:
+   st.caption(f"Total pending {len(result['pending'])} cost lines.")
+  summary=pd.DataFrame([{'Cost line':k,'Amount':f'{v:,.2f}' if v is not None else 'Unresolved','Unit':unit}
+                        for k,v in result['lines'].items()])
+  st.dataframe(summary,hide_index=True)
+  chart=pd.DataFrame([{'Cost line':k,'Amount':v} for k,v in result['lines'].items() if v is not None and v>0])
+  if not chart.empty:st.bar_chart(chart,x='Cost line',y='Amount',horizontal=True)
+ if budget is not None:
+  if capital['total'] is None:
+   st.caption(f'Optional investment budget: {budget:,.0f} OMR. Comparison pending a complete estimate.')
+  else:
+   difference=budget-capital['total']
+   st.metric('Optional budget · OMR',f'{budget:,.0f}',f'{difference:+,.0f} OMR remaining against estimate')
+ with st.expander('Line-item assumptions and references'):
+  for k,v in proposed.items():
+   st.write(f"{k} · {v.get('status','')} · {v.get('basis','')}")
+   for url in v.get('links',[]):st.markdown(f'[Source]({url})')
+ if st.button('Save investment review',disabled=capital['subtotal'] is None and operating['subtotal'] is None and not package):
+  S.done['investment_review']={'site':S.site,'capacity':S.capacity,'route':S.route,'inputs':proposed,
+                               'capital':capital,'operating':operating,'package_benchmarks':package}
+  st.success('Investment review saved. Unresolved costs remain open.')
  with st.expander('Optional depreciation assumption'):
   depreciation=st.number_input('Straight-line depreciation life (years)',min_value=1,max_value=100,
        value=int(S.basis['depreciation_years']['value']) if 'depreciation_years' in S.basis else None)
