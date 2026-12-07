@@ -1271,20 +1271,52 @@ elif S.step==5:
     S.done['market_options']=[x for x in items(result,'options') if evidence(x)]
    except Exception as exc:st.error(str(exc))
   options=S.done.get('market_options',[])
+  criteria={'Demand':20,'Commercial readiness':15,'Infrastructure readiness':15,'Safety and regulation':10,'Offtake stability':10,'Economic profitability':30}
+  with st.expander('Optimization weights'):
+   weights={k:st.number_input(k+' weight',0,100,v,key='market_weight_'+k) for k,v in criteria.items()}
   comparisons=[]
+  matrix=[]
   for i,opt in enumerate(options):
    with st.expander(str(opt.get('name','Market option'))):
     for field in ('destination','infrastructure','advantages','disadvantages','basis'):st.write(field.capitalize(),opt.get(field))
     links(evidence(opt))
+    if st.button('Research this application and its costs',key=f'mkt_research_{i}'):
+     try:
+      rr=research(str(opt.get('name'))+' '+str(opt.get('destination'))+' '+S.site+' actual offtake selling price incremental infrastructure capital operating cost market demand')
+      prompt='For '+S.project+' at '+str(base.get('capacity'))+' '+S.unit+'/year, assess '+str(opt.get('name'))+'. Return fields price, cap, op, unitcost each as object value, unit, basis, quote, source_ids. Only explicit comparable OMR per product unit, OMR incremental installed capital, OMR/year fixed costs, OMR/unit variable costs respectively; null if unavailable. Do not use production cost as price or conventional product as certified green price. Do not assume zero. Return scores object with Demand, Commercial readiness, Infrastructure readiness, Safety and regulation, Offtake stability; each object value 0 to 10, basis, quote, source_ids. Higher is better; null if unsupported.'
+      data=ask(prompt,rr)
+      S.done.setdefault('market_research',{})[str(opt.get('name'))]=data
+     except Exception as exc:st.error(str(exc))
+    data=S.done.get('market_research',{}).get(str(opt.get('name')),{})
+    def market_value(field):
+     item=data.get(field)
+     if not isinstance(item,dict) or not evidence(item):return None
+     v=item.get('value')
+     expected={'price':'OMR/'+S.unit,'cap':'OMR','op':'OMR/year','unitcost':'OMR/'+S.unit}[field]
+     if item.get('unit')!=expected or isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<0:return None
+     st.caption(field+' · '+str(item.get('basis','')));links(evidence(item))
+     return float(v)
+    defaults={k:market_value(k) for k in ('price','cap','op','unitcost')}
     st.caption('Enter verified or explicitly hypothetical incremental costs; zero must be confirmed. Same product and output basis only.')
-    price=st.number_input('Net selling price (OMR/'+S.unit+')',min_value=0.,value=None,key=f'mkt_price_{i}')
-    cap=st.number_input('Additional installed capital (OMR)',min_value=0.,value=None,key=f'mkt_cap_{i}')
-    op=st.number_input('Additional annual fixed OPEX (OMR)',min_value=0.,value=None,key=f'mkt_op_{i}')
-    unitcost=st.number_input('Additional variable cost (OMR/'+S.unit+')',min_value=0.,value=None,key=f'mkt_var_{i}')
+    price=st.number_input('Net selling price (OMR/'+S.unit+')',min_value=0.,value=defaults['price'],key=f'mkt_price_{i}')
+    cap=st.number_input('Additional installed capital (OMR)',min_value=0.,value=defaults['cap'],key=f'mkt_cap_{i}')
+    op=st.number_input('Additional annual fixed OPEX (OMR)',min_value=0.,value=defaults['op'],key=f'mkt_op_{i}')
+    unitcost=st.number_input('Additional variable cost (OMR/'+S.unit+')',min_value=0.,value=defaults['unitcost'],key=f'mkt_var_{i}')
     confirmed=st.checkbox('Confirm scope, price, demand and cost basis for this scenario',key=f'mkt_confirm_{i}')
     if confirmed and all(v is not None for v in (price,cap,op,unitcost)):
      trial={**base,'price':price,'infrastructure':base['infrastructure']+cap,'overhead':base['overhead']+op,'other':base['other']+unitcost}
      mm=calculate(trial)[0]
+     scores={}
+     for criterion in criteria:
+      if criterion=='Economic profitability':
+       scores[criterion]=10 if mm['NPV, project (OMR)']>=0 else 0
+       continue
+      item=data.get('scores',{}).get(criterion,{})
+      v=item.get('value') if isinstance(item,dict) else None
+      scores[criterion]=float(v) if isinstance(v,(int,float)) and not isinstance(v,bool) and 0<=v<=10 and evidence(item) else None
+      if scores[criterion] is not None:st.caption(criterion+' · '+str(item.get('basis','')));links(evidence(item))
+     score=sum(weights[k]*scores[k] for k in criteria if weights[k]>0)/sum(weights.values()) if sum(weights.values()) and all(scores[k] is not None for k in criteria if weights[k]>0) else None
+     matrix.append({'Application':opt.get('name'),**scores,'Weighted score /10':score})
      comparisons.append({'Application':opt.get('name'),'Additional CAPEX':cap,'Additional fixed OPEX':op,'Additional unit OPEX':unitcost,'Selling price':price,**mm})
      if st.button('Apply this market scenario',key=f'mkt_apply_{i}'):
       S.market_plant_baseline=base;S.a=trial
@@ -1292,6 +1324,10 @@ elif S.step==5:
       S.done['selected_market']=opt
       for k in ('scenarios','sensitivity','sensitivity_thresholds','risk_register'):S.done.pop(k,None)
       st.success('Market scenario applied.')
+  if matrix:
+   st.caption('Scores are evidence-linked screening judgments; economic profitability is 10 for nonnegative NPV, otherwise 0. Missing evidence prevents ranking.')
+   st.dataframe(pd.DataFrame(matrix).sort_values('Weighted score /10',ascending=False),hide_index=True)
+   S.done['market_matrix']=matrix
   if comparisons:
    st.dataframe(pd.DataFrame(comparisons)[['Application','Additional CAPEX','Additional fixed OPEX','Additional unit OPEX','Selling price','MSP, NPV=0 (OMR/unit)','NPV, project (OMR)','IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)']],hide_index=True)
    S.done['market_comparisons']=comparisons
@@ -1406,7 +1442,7 @@ else:
   st.subheader(r['site'])
   if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
   else:st.caption('Missing: '+', '.join(r.get('missing',[])))
- report={'project':S.project,'project_definition':S.get('project_definition',{}),'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'market_assessment':S.done.get('market_comparisons'),'selected_market':S.done.get('selected_market'),'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ report={'project':S.project,'project_definition':S.get('project_definition',{}),'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'market_matrix':S.done.get('market_matrix'),'market_assessment':S.done.get('market_comparisons'),'selected_market':S.done.get('selected_market'),'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)
