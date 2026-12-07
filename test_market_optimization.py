@@ -73,7 +73,7 @@ def test_location_comparison_marks_missing_evidence():
     assert row['Screening NPV (OMR)']==pytest.approx(calculate({**base,'land':0})[0]['NPV, project (OMR)'])
 
 
-def test_optional_early_market_matrix_and_apply():
+def test_simple_early_market_recommendation_and_apply():
     from streamlit.testing.v1 import AppTest
     from pathlib import Path
     app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
@@ -89,10 +89,11 @@ def test_optional_early_market_matrix_and_apply():
     app.run()
     assert not list(app.exception)
     assert not any(b.label=='Use AI recommended market' for b in app.button)
-    state['done']['early_matrix_requested']=True
+    state['done']['early_recommendation']={'name':'Export test','basis':'Test recommendation','quote':quote,'source_ids':['S1']}
     app.run()
     assert not list(app.exception)
     next(b for b in app.button if b.label=='Use AI recommended market').click().run()
     assert not list(app.exception)
+    assert not list(app.dataframe)
     assert app.selectbox(key='early_channel').value=='Export'
     assert 'Storage' in app.text_area(key='early_scope').value
