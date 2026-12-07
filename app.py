@@ -260,7 +260,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.9.1 evidence assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V5.9.2 evidence assessment')
 st.progress((S.step+1)/7);st.caption(f'Step {S.step+1} of 7')
 with st.sidebar:
  st.header('Assessment progress')
@@ -1134,7 +1134,11 @@ elif S.step==3:
    go(4)
   except Exception as e:st.error(str(e))
 elif S.step==4:
- from economics import cashflow_timeline
+ from economics import cashflow_timeline, published_validation
+ with st.expander('Economic model validation'):
+  st.caption('Sullivan, Wicks and Koelling, Engineering Economy, 16th ed., Examples 5-1, 5-6 and 5-13. USD example, separate from project inputs. Initial cost 25,000; annual net savings 8,000; terminal salvage 5,000; five years; MARR 20%.')
+  st.markdown('[Published example](https://studylib.net/doc/27152623/engineering-economy-16th-edition-by-william-g.-sullivan-a...)')
+  st.dataframe(pd.DataFrame(published_validation()),hide_index=True)
  from investment_preview import comparable_hs_codes
  from research import trade_report_excerpts
  reviewed=dict(S.a)
@@ -1161,13 +1165,41 @@ elif S.step==4:
     S.basis={**S.basis,'price':item}
     for key in ('scenarios','sensitivity','recommendations','alternatives'):S.done.pop(key,None)
     st.rerun()
+ # Live draft: independent inputs only; totals remain calculated.
+ approved_economic=dict(S.a)
+ if approved_economic:
+  import hashlib
+  fingerprint=hashlib.sha256(repr(sorted(approved_economic.items())).encode()).hexdigest()[:12]
+  draft_key='economic_draft_'+fingerprint
+  revision=S.get(draft_key+'_revision',0)
+  if st.button('Reset economic edits'):
+   S[draft_key+'_revision']=revision+1;st.rerun()
+  reviewed=dict(approved_economic)
+  st.subheader('Live economic assumptions')
+  st.caption('MARR is the approved project discount rate, not the loan interest rate. Edits are hypothetical until approved. Capacity changes hold installed scope fixed; revisit engineering for resizing.')
+  reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(approved_economic['discount']*100),key=f'{draft_key}_{revision}_marr')/100
+  st.caption(S.basis.get('discount',{}).get('basis','Inherited screening assumption; confirm investor hurdle rate.'))
+  with st.expander('Edit all independent financial and operating inputs',expanded=True):
+   for key,value in approved_economic.items():
+    if key=='discount':continue
+    unit=units.get(key,'OMR' if key in ('engineering','land_capital') else 'years' if key=='depreciation_years' else 'input units')
+    label=key.replace('_',' ').capitalize()+' · '+('%' if unit=='fraction' else unit)
+    widget=f'{draft_key}_{revision}_{key}'
+    if unit=='fraction':
+     reviewed[key]=st.number_input(label,min_value=0.,max_value=100.,value=float(value*100),key=widget)/100
+    elif unit=='years':
+     reviewed[key]=st.number_input(label,min_value=0,value=int(value),step=1,key=widget)
+    else:
+     reviewed[key]=st.number_input(label,min_value=0.,value=float(value),format='%.6f',key=widget)
+  if reviewed!=approved_economic:
+   st.caption('Unapproved scenario · results below update automatically.')
  m,rows=metrics(reviewed)
  if m:
   def formatted(value,decimals=0):
    return 'Unreached' if value is None else f'{value:,.{decimals}f}'
   p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
   message=f"Project NPV is OMR {p:,.0f}. Approved selling-price basis is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
-  if p<0:st.warning('Preliminary verdict · Economically unfavorable under approved inputs. '+message)
+  if p<0:st.error('Preliminary verdict · Economically unfavorable under approved inputs. '+message)
   else:st.success('Preliminary verdict · Nonnegative project NPV under approved inputs. '+message)
   for group in [
    [('Project NPV · OMR','NPV, project (OMR)',0),('Project IRR · %','IRR, project (%)',2),('Year 1 project ROI · %','ROI, year 1 project (%)',2)],
@@ -1177,6 +1209,25 @@ elif S.step==4:
   if m['Break-even output (units/year)'] is None:st.warning('Break-even is unattainable at the approved selling price because contribution per unit is nonpositive.')
   elif m['Break-even output (units/year)']>reviewed['capacity']:st.warning('Break-even exceeds the installed design capacity.')
   st.caption('Preliminary assumptions and excluded costs can change the verdict. Review the approved price, investment scope and tax basis below.')
+  st.subheader('Quantified improvement opportunities')
+  from sensitivity import varied, DRIVERS
+  options=[]
+  for label,driver,change in [('Negotiate selling price +10%','Selling price',10),('Reduce installed capital scope 10%','Total capital scope',-10),('Reduce cash OPEX 10%','Cash OPEX',-10),('Negotiate utility prices 10% lower','Utility prices',-10),('Increase utilization 10% relative','Utilization',10)]:
+   try:
+    trial=varied(reviewed,DRIVERS[driver],change)
+    outcome=calculate(trial)[0]['NPV, project (OMR)']
+    options.append({'Scenario':label,'NPV (OMR)':outcome,'NPV improvement (OMR)':outcome-p,'Meets MARR':outcome>=0})
+   except (ValueError,OverflowError):pass
+  st.dataframe(pd.DataFrame(sorted(options,key=lambda x:-x['NPV improvement (OMR)'])),hide_index=True)
+  st.caption('Illustrative independent scenarios, not verified offers. Reassess location and technology in their respective stages before adopting revised cost or performance inputs.')
+  st.write(f'Zero-NPV selling price: {msp:,.2f} OMR/{S.unit}.')
+  st.write(f"Full project NPV: {p:,.2f} OMR")
+  if reviewed!=approved_economic and st.button('Approve live economic assumptions'):
+   S.setdefault('economic_original_baseline',dict(approved_economic))
+   S.a=dict(reviewed)
+   S.basis={**S.basis,**{k:{'value':v,'status':'User scenario assumption','basis':'Approved live economic edit; not independently sourced.','links':[]} for k,v in reviewed.items() if v!=approved_economic.get(k)}}
+   for key in ('scenarios','sensitivity','sensitivity_thresholds','risk_register','recommendations','alternatives'):S.done.pop(key,None)
+   st.rerun()
   timeline=pd.DataFrame(cashflow_timeline(m,rows)).set_index('year')
   st.subheader('Annual cash flow · OMR')
   st.line_chart(timeline[['project_cash','equity_cash']].rename(columns={'project_cash':'Project','equity_cash':'Equity'}))
@@ -1198,7 +1249,7 @@ elif S.step==4:
   gaps=[{'Input':key,'Unit':unit} for key,unit in units.items() if key not in S.basis]
   if gaps:
    with st.expander('Unresolved economic inputs'):st.dataframe(pd.DataFrame(gaps),hide_index=True)
- if st.button('Continue to sensitivity & risk',type='primary'):go(5)
+ if st.button('Continue to sensitivity & risk',type='primary',disabled=not m or reviewed!=S.a):go(5)
 elif S.step==5:
  from sensitivity import DRIVERS, assess_sensitivity, economic_thresholds, risk_register
  import altair as alt

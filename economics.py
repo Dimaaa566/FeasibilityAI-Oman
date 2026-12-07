@@ -20,7 +20,7 @@ def calculate(a):
  project=[-tci]; equity=[-(tci-debt)]; rows=[]; profits=[]
  for y in range(1,n+1):
   dep_year=dep if y<=life else 0.0
-  interest=balance*a['interest'] if y<=term else 0; principal=min(balance,max(0,payment-interest)) if y<=term else 0; balance-=principal; ebit=revenue-variable-fixed-dep_year; rate=0 if y<=a['tax_holiday'] else a['tax']; tax=max(0,ebit)*rate; equity_tax=max(0,ebit-interest)*rate; profit=ebit-interest-equity_tax; profits.append(profit); recovery=a['working_capital'] if y==n else 0; p=ebit-tax+dep_year+recovery; e=profit+dep_year-principal+recovery; project.append(p);equity.append(e);rows.append(dict(year=y,revenue=revenue,variable=variable,fixed=fixed,depreciation=dep_year,interest=interest,principal=principal,tax=equity_tax,project_tax=tax,gross_operating_surplus=revenue-variable-fixed,operating_profit=ebit,working_capital_recovery=recovery,net_profit=profit,project_cash=p,equity_cash=e,cumulative=sum(project)))
+  interest=balance*a['interest'] if y<=term else 0; principal=min(balance,max(0,payment-interest)) if y<=term else 0; balance-=principal; ebit=revenue-variable-fixed-dep_year; rate=0 if y<=a['tax_holiday'] else a['tax']; tax=max(0,ebit)*rate; equity_tax=max(0,ebit-interest)*rate; profit=ebit-interest-equity_tax; profits.append(profit); recovery=(a['working_capital']+a.get('terminal_net_salvage',0)) if y==n else 0; p=ebit-tax+dep_year+recovery; e=profit+dep_year-principal+recovery; project.append(p);equity.append(e);rows.append(dict(year=y,revenue=revenue,variable=variable,fixed=fixed,depreciation=dep_year,interest=interest,principal=principal,tax=equity_tax,project_tax=tax,gross_operating_surplus=revenue-variable-fixed,operating_profit=ebit,working_capital_recovery=recovery,net_profit=profit,project_cash=p,equity_cash=e,cumulative=sum(project)))
  def payback(flows,rate):
   total=flows[0]
   for y,f in enumerate(flows[1:],1):
@@ -30,7 +30,7 @@ def calculate(a):
   return None
  def npv_price(price):
   operating=q*(price+a['byproduct'])-variable-fixed
-  return float(nf.npv(d,[-tci]+[operating-max(0,operating-rows[y-1]['depreciation'])*(0 if y<=a['tax_holiday'] else a['tax'])+(a['working_capital'] if y==n else 0) for y in range(1,n+1)]))
+  return float(nf.npv(d,[-tci]+[operating-max(0,operating-rows[y-1]['depreciation'])*(0 if y<=a['tax_holiday'] else a['tax'])+((a['working_capital']+a.get('terminal_net_salvage',0)) if y==n else 0) for y in range(1,n+1)]))
  lo=0;hi=max(1,a['price'],(variable+fixed+tci)/q)
  while npv_price(hi)<0:hi*=2
  for _ in range(70):
@@ -57,3 +57,14 @@ def cashflow_timeline(metrics, rows):
         timeline.append({**row, 'phase':'Operation and terminal' if index==len(rows)-1 else 'Operation',
                          'cumulative_equity':running,'initial_investment':0,'debt_draw':0})
     return timeline
+
+
+def published_validation():
+    """Sullivan et al., Engineering Economy 16e, examples 5-1 and 5-13; USD throughout."""
+    a=dict.fromkeys(('equipment installation construction infrastructure working_capital contingency import_share raw logistics other energy tariff water water_price gas gas_price labor maintenance land overhead price byproduct customs vat vat_recovery tax tax_holiday debt_share interest loan_years discount capacity utilization hours years').split(),0)
+    a.update(equipment=25000,price=8000,capacity=1,utilization=1,hours=1,years=5,discount=.20,terminal_net_salvage=5000)
+    m,rows=calculate(a)
+    results=[]
+    for label,actual,reference in [('Present worth (USD)',m['NPV, project (OMR)'],934.29),('IRR (%)',m['IRR, project (%)'],21.58),('Future worth (USD)',m['NPV, project (OMR)']*1.2**5,2324.80)]:
+        results.append({'Indicator':label,'Published':reference,'Calculated':actual,'Deviation (%)':100*(actual-reference)/reference,'Pass':abs(actual-reference)<=.02})
+    return results
