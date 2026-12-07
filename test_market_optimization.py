@@ -92,9 +92,11 @@ def test_simple_early_market_recommendation_and_apply():
     state['done']['early_recommendation']={'name':'Export test','basis':'Test recommendation','quote':quote,'source_ids':['S1']}
     app.run()
     assert not list(app.exception)
-    next(b for b in app.button if b.label=='Use AI recommended market').click().run()
+    next(b for b in app.button if b.label=='Recommend Market Route with AI').click().run()
     assert not list(app.exception)
     assert not list(app.dataframe)
     assert app.selectbox(key='early_route').value=='Export test'
     assert not list(app.text_area)
-    assert any(b.label=='Suggested by AI' for b in app.button)
+    assert app.selectbox(key='early_channel').value=='Export'
+    assert any(b.label=='Recommend Market Route with AI' for b in app.button)
+    assert not any(b.label=='Use AI recommended market' for b in app.button)
