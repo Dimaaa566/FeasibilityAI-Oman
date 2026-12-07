@@ -454,39 +454,62 @@ if S.step==0:
   S.capacity_links=approved['capacity']['links']
   go(1)
 elif S.step==1:
- st.subheader('Commercial design basis — before site selection')
- st.caption('Identify target customers, delivery terms and infrastructure before choosing the site. Financial ranking follows cost estimation.')
+ st.subheader('Market screening')
+ st.caption('Choose the commercial route for your product before site selection.')
+ product=S.get('project_definition',{}).get('product') or S.project
  choices=['Domestic','Export','Mixed domestic and export','Other','Undetermined']
+ def market_research():
+  rr=research(str(product)+' Oman domestic industrial buyers fertilizer feedstock export offtake alternative end uses commercial demand')
+  result=ask('For product '+str(product)+' in project '+S.project+', identify distinct commercial routes by customer/end use and sales channel, not merely geographic destinations. Investigate domestic Oman buyers, export and other applicable end uses; do not invent candidates as verified facts. Group geographic destinations within a route. Return options array with unique name, channel (Domestic, Export, Mixed domestic and export, or Other), destination, infrastructure, delivery_terms, advantages, disadvantages, basis, exact quote, source_ids. Return recommendation object with name exactly matching one option, short comparative basis, exact quote and source_ids. A preliminary inference may use relevant cited evidence without claiming confirmed offtake. No scores.',rr)
+  S.done['market_options']=[{**x,'discovery_status':'Source quote verified' if evidence(x) else 'Preliminary candidate — verify evidence'} for x in items(result,'options') if str(x.get('name','')).strip() and x.get('channel') in choices[:-1]][:8]
+  S.done['early_recommendation']=result.get('recommendation') or {}
+  S.pop('early_route',None)
  if st.button('Research potential markets',key='early_market_research'):
-  S.done.pop('early_recommendation',None)
-  try:
-   rr=research('product end uses domestic Oman export international buyers demand offtake delivery infrastructure')
-   result=ask('Identify actual buyer markets and end uses, not alternative production technologies, for '+S.project+'. Return options array with name, channel (Domestic, Export, Mixed domestic and export, or Other), destination, infrastructure, advantages, disadvantages, basis, quote, source_ids. Also return recommendation object with name matching one option, basis explaining why it is preferred and its limitations, exact quote and source_ids. Use null if evidence is insufficient. No scores or financial verdict.',rr)
-   S.done['market_options']=[{**x,'discovery_status':'Source quote verified' if evidence(x) else 'Unverified candidate — research required'} for x in items(result,'options') if str(x.get('name','')).strip()][:8]
-   rec=result.get('recommendation')
-   if isinstance(rec,dict):S.done['early_recommendation']=rec
+  try:market_research()
   except Exception as exc:st.warning(str(exc))
  options=S.done.get('market_options',[])
- rec=S.done.get('early_recommendation',{})
+ if st.button('Suggested by AI',key='early_suggest'):
+  try:
+   if not options:market_research()
+   else:
+    rr=research(str(product)+' Oman domestic export buyer demand commercial offtake')
+    result=ask('Recommend one preliminary commercial route for '+str(product)+' from these candidates: '+json.dumps(options,ensure_ascii=False)+'. Return name exactly matching a candidate, short comparative basis, exact quote and source_ids. Distinguish inference from verified facts. No scores.',rr)
+    S.done['early_recommendation']=result
+  except Exception as exc:st.warning(str(exc))
+ options=S.done.get('market_options',[])
+ rec=S.done.get('early_recommendation') or {}
  best=next((x for x in options if x.get('name')==rec.get('name') and x.get('channel') in choices[:-1]),None)
- if best and evidence(rec):
-  st.success('Suggested by AI: '+best['name'])
-  st.write(rec.get('basis',''))
-  links(evidence(rec))
-  st.caption('Preliminary recommendation; commercial feasibility requires subsequent cost and market-price assessment.')
-  if st.button('Use AI recommended market'):
-   S['early_channel']=best['channel'];S['early_scope']=str(best.get('destination',''))+'; '+str(best.get('infrastructure',''));st.rerun()
- elif options:
-  st.caption('No sufficiently supported AI recommendation yet. Review the candidates or retry research.')
+ if best and str(rec.get('basis') or '').strip():
+  support=evidence(rec) or evidence(best)
+  cited=support or refs(rec) or refs(best)
+  if cited:
+   st.success('Suggested by AI: '+best['name'])
+   st.write(rec['basis'])
+   st.caption('Preliminary inference; '+('source quotation verified, not confirmed offtake.' if support else 'cited sources require verification; not confirmed offtake.'))
+   links(cited)
+   if st.button('Use AI recommended market'):
+    S['early_route']=best['name'];st.rerun()
+  else:st.info('AI candidate has no traceable source. Select a route manually or retry research.')
+ elif options:st.caption('Select a route or request an AI recommendation.')
  for opt in options:
   with st.expander(str(opt.get('name'))):
-   for field in ('destination','infrastructure','advantages','disadvantages','basis'):st.write(field.capitalize(),opt.get(field))
-   st.caption(opt.get('discovery_status','Candidate'));links(evidence(opt))
- channel=st.selectbox('Intended sales channel',choices,index=choices.index(S.done.get('commercial_basis',{}).get('channel','Undetermined')),key='early_channel')
- scope=st.text_area('Target customer, delivery terms and required infrastructure',value=S.done.get('commercial_basis',{}).get('scope',''),key='early_scope')
+   for field in ('channel','destination','infrastructure','delivery_terms','advantages','disadvantages','basis'):
+    if opt.get(field):st.write(field.replace('_',' ').capitalize(),opt[field])
+   st.caption(opt.get('discovery_status','Candidate'));links(evidence(opt) or refs(opt))
+ names=['Undetermined']+list(dict.fromkeys(str(x['name']) for x in options))
+ previous=S.done.get('commercial_basis',{})
+ if S.get('early_route') not in names:S['early_route']=previous.get('market_route') if previous.get('market_route') in names else 'Undetermined'
+ selected=st.selectbox('Select market route',names,key='early_route')
+ chosen=next((x for x in options if x.get('name')==selected),None)
+ if chosen:
+  channel=chosen.get('channel','Undetermined')
+  scope='; '.join(str(chosen[k]) for k in ('name','destination','delivery_terms','infrastructure') if chosen.get(k))
+  st.caption('Intended sales channel: '+channel)
+ else:
+  channel=st.selectbox('Intended sales channel',choices,index=choices.index(previous.get('channel','Undetermined')) if previous.get('channel') in choices else 4,key='early_channel')
+  scope=''
  if st.button('Approve preliminary commercial basis',type='primary'):
-  previous=S.done.get('commercial_basis')
-  current={'channel':channel,'scope':scope}
+  current={'channel':channel,'scope':scope,'market_route':selected}
   if previous!=current:
    for k in list(S.done):
     if k not in ('market_options','commercial_basis','early_recommendation'):S.done.pop(k,None)
