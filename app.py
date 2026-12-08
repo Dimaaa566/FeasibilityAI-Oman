@@ -507,9 +507,10 @@ elif S.step==1:
   support=evidence(rec) or evidence(best)
   cited=support or refs(rec) or refs(best)
   st.success('AI recommended route: '+best['name'])
-  st.write(rec['basis'])
-  st.caption('Preliminary inference; '+('source quotation verified, not confirmed offtake.' if support else 'cited sources require verification; not confirmed offtake.' if cited else 'no traceable source; unverified AI suggestion, review before approval.'))
-  if cited:links(cited)
+  with st.expander('Recommendation justification and references',expanded=False):
+   st.write(rec['basis'])
+   st.caption('Preliminary inference; '+('source quotation verified, not confirmed offtake.' if support else 'cited sources require verification; not confirmed offtake.' if cited else 'no traceable source; unverified AI suggestion, review before approval.'))
+   if cited:links(cited)
  elif options:st.caption('Select a route or request an AI recommendation.')
  for opt in options:
   with st.expander(str(opt.get('name'))):
@@ -565,7 +566,7 @@ elif S.step==2:
                         help='The same input area is multiplied by each site’s published base rent. Confirm the plot and fees.')
   for x in sites:apply_plot_area(x,plot)
   def compact(criterion):
-   if criterion['score'] is None:return 'Pending' if criterion['status']=='pending' else 'Route dependent'
+   if criterion['score'] is None:return '5/10 · neutral screening assumption (unverified)' if criterion['status']=='pending' else 'Route dependent'
    return f"{criterion['score']}/10 · {criterion['status']}"
   st.dataframe(pd.DataFrame([{
    'Location':x['name'],'Score /10':x['lower'],'Coverage':f"{x['coverage']:g}%",
@@ -574,7 +575,7 @@ elif S.step==2:
    'Indicative annual land rent':f"{x['economic_parameters']['land_rate']['value']:g} OMR/m²/year" if x['economic_parameters']['land_rate']['value'] is not None else 'Quote required',
    } for x in sites]),hide_index=True,width='stretch')
   st.caption('Land rent is per square metre of plot area per year (OMR/m²/year), not per cubic metre. Published base rates are indicative; confirm lease eligibility, period, escalation and additional fees with the site operator.')
-  st.caption('Weighted scores favor documented provisions and relevant precedents. Pending criteria contribute no evidence points and may add up to their full weight once verified. Coverage is the weight with a usable evidence signal.')
+  st.caption('Weighted scores favor documented provisions and relevant precedents. Neutral screening assumptions shown in cells are illustrative only; evidence-weighted ranking excludes them until verified. Coverage is the weight with a usable evidence signal.')
   if result.get('feedstock_basis'):st.caption('Feedstock basis: '+result['feedstock_basis'])
   st.caption('Weights: '+', '.join(f'{key} {weight:.1f}%' for key,weight in weights.items())+'. '+result.get('gas_basis',''))
   high=sorted((k for k,v in preferred['criteria'].items() if v['score'] is not None),
@@ -1397,7 +1398,7 @@ elif S.step==5:
  if st.button('Continue to market optimization',type='primary',disabled=not m or reviewed!=S.a):go(6)
 elif S.step==6:
  st.subheader('Market & product utilization optimization')
- st.caption('Discover applications using live evidence. Compare incremental infrastructure and operating costs against the same approved plant scope.')
+ st.caption('Compare alternative sales routes for the same plant and product using selling price, demand and incremental delivery costs. This is distinct from preliminary market selection.')
  base=dict(S.get('market_plant_baseline',S.a))
  if base:
   plant_metrics,_=metrics({**base,'price':0})
@@ -1406,16 +1407,16 @@ elif S.step==6:
    try:
     rr=research('domestic export end use applications buyers offtake market demand product selling price infrastructure logistics certification')
     result=ask('Identify distinct commercially relevant applications and markets for '+S.project+'. Return options array with name, destination, infrastructure, advantages, disadvantages, basis, quote, source_ids. Do not invent costs or prices. Include infrastructure ownership and delivery basis.',rr)
-    S.done['market_options']=[{**x,'discovery_status':'Source quote verified' if evidence(x) else 'Unverified candidate — research required'} for x in items(result,'options') if str(x.get('name','')).strip()]
-    S.done['market_options']=S.done['market_options'][:8]
-    if not S.done['market_options']:st.warning('No application passed source-quote validation. Retry research or enter a clearly hypothetical market below.')
+    S.done['economic_market_options']=[{**x,'discovery_status':'Source quote verified' if evidence(x) else 'Unverified candidate — research required'} for x in items(result,'options') if str(x.get('name','')).strip()]
+    S.done['economic_market_options']=S.done['economic_market_options'][:8]
+    if not S.done['economic_market_options']:st.warning('No application passed source-quote validation. Retry research or enter a clearly hypothetical market below.')
    except Exception as exc:st.error(str(exc))
   with st.expander('Add a manual market scenario'):
    manual_name=st.text_input('Market or product application')
    manual_destination=st.text_input('Destination / customer segment')
    if st.button('Add hypothetical market') and manual_name.strip():
-    S.done.setdefault('market_options',[]).append({'name':manual_name.strip(),'destination':manual_destination,'basis':'User-defined hypothetical scenario; independent evidence required.'})
-  options=S.done.get('market_options',[])
+    S.done.setdefault('economic_market_options',[]).append({'name':manual_name.strip(),'destination':manual_destination,'basis':'User-defined hypothetical scenario; independent evidence required.'})
+  options=S.done.get('economic_market_options',[])
   if not options:st.info('Discover markets using live research, or add a hypothetical market to test the financial model.')
   criteria={'Demand':20,'Commercial readiness':15,'Infrastructure readiness':15,'Safety and regulation':10,'Offtake stability':10,'Economic profitability':30}
   with st.expander('Optimization weights'):
@@ -1424,7 +1425,11 @@ elif S.step==6:
   matrix=[]
   for i,opt in enumerate(options):
    with st.expander(str(opt.get('name','Market option'))):
-    for field in ('destination','infrastructure','advantages','disadvantages','basis'):st.write(field.capitalize(),opt.get(field))
+    for field in ('destination','infrastructure','advantages','disadvantages','basis'):
+     value=opt.get(field)
+     if isinstance(value,dict):value='; '.join(f'{k}: {v}' for k,v in value.items() if v is not None)
+     elif isinstance(value,list):value='; '.join(str(v) for v in value if v is not None)
+     st.write(field.capitalize()+': '+str(value or 'Not established; verify during commercial due diligence.'))
     st.caption(opt.get('discovery_status','User-defined scenario'))
     links(evidence(opt))
     if st.button('Research this application and its costs',key=f'mkt_research_{i}'):
@@ -1587,16 +1592,18 @@ else:
    try:vals=extract(sitekeys,rr)
    except Exception:vals={}
    finally:S.site=old
-   if all(k in vals for k in sitekeys):
-    mm,_=metrics({**S.a,**{k:v['value'] for k,v in vals.items()}})
-    if mm:alternatives.append({'site':site,'metrics':mm,'evidence':vals})
-   else:alternatives.append({'site':site,'missing':[k for k in sitekeys if k not in vals],'evidence':vals})
+   assumed=[k for k in sitekeys if k not in vals]
+   mm,_=metrics({**S.a,**{k:v['value'] for k,v in vals.items()}})
+   alternatives.append({'site':site,'metrics':mm,'evidence':vals,'assumed_baseline':assumed})
   S.done['alternatives']=alternatives
  for r in S.done.get('alternatives',[]):
   st.subheader(r['site'])
+  if r.get('assumed_baseline'):st.caption('Conditional comparison: approved baseline values held constant for '+', '.join(r['assumed_baseline'])+'. These are not verified site tariffs or incentives.')
   if r.get('metrics'):st.dataframe(pd.DataFrame(r['metrics'].items(),columns=['Indicator','Value']),hide_index=True)
   else:st.caption('Missing: '+', '.join(r.get('missing',[])))
  report={'project':S.project,'project_definition':S.get('project_definition',{}),'capacity':S.capacity,'unit':S.unit,'site':S.site,'route':S.route,'verdict':verdict(m)[0],'market_matrix':S.done.get('market_matrix'),'market_assessment':S.done.get('market_comparisons'),'selected_market':S.done.get('selected_market'),'location_assessment':S.done.get('locations'), 'engineering_assessment':S.done.get('engineering'), 'assumptions':S.basis,'estimate_validation':S.get('investment_draft',{}).get('validation_rejections',{}),'estimate_trace':S.get('investment_draft',{}).get('trace',{}),'completed_estimate_batches':S.get('investment_draft',{}).get('completed_batches',[]),'ai_usage':S.get('ai_usage',{}),'published_investment_benchmarks':investment_comparisons(),'metrics':m,'cashflows':rows,'scenarios':S.done.get('scenarios'),'sensitivity':S.done.get('sensitivity'),'recommendations':actions,'validation_findings':design_findings(m,S.a) if m else [],'alternatives':S.done.get('alternatives'),'sources':S.sources,'oman_parameter_register':references,'limitations':'Preliminary screening; excerpt matching is not independent source validation. AI: Groq; DDGS web search, Crossref and optional OpenAlex. Verify units, applicability and original publications.'}
+ from summary_pdf import make_pdf
+ st.download_button('Download project summary PDF',make_pdf(report),'project-summary.pdf','application/pdf')
  st.download_button('Download assessment JSON',json.dumps(report,indent=2),'assessment.json');st.download_button('Download printable report',render_report(report),'report.html','text/html')
 if S.step>0:
  if st.button('← Back'):go(S.step-1)

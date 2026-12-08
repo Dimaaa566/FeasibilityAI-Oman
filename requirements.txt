@@ -4,3 +4,5 @@ numpy-financial>=1,<2
 requests>=2,<3
 ddgs>=9,<10
 pypdf>=5,<7
+
+reportlab>=4,<5
