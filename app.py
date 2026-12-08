@@ -1611,19 +1611,30 @@ with st.sidebar.expander('Ask FeasibilityAI',expanded=True):
  history=S.setdefault('assistant_history',[])
  for turn in history[-5:]:
   st.markdown('**'+turn['question']+'**')
-  if not turn['claims']:st.caption('Search did not return evidence sufficient to validate an answer.')
+  if not turn['claims']:st.caption(turn.get('error','No usable answer. Try a more specific question.'))
   for claim in turn['claims']:
    st.write(claim.get('answer'))
-   links(evidence(claim))
+   st.caption('Excerpt matched; verify applicability.' if evidence(claim) else 'Preliminary AI inference — not a verified published fact.')
+   with st.expander('Evidence and assumptions'):
+    st.write(claim.get('basis') or claim.get('quote') or 'No exact supporting quotation validated.')
+    links(evidence(claim))
+    if not evidence(claim):links(refs(claim))
  q=st.text_input('Question')
  if st.button('Research and answer',disabled=not q.strip()):
   try:
-   rr=research(q)
-   answer=ask(f'Project {S.project}; capacity {S.capacity}; site {S.site}; technology {S.route}; approved inputs {S.a}; past questions {[t["question"] for t in history[-4:]]}. Answer {q}. Return claims array with answer, quote, source_ids. Refer to web evidence only for external claims. Use the numerical what-if tool for recalculation.',rr)
-   claims=[claim for claim in items(answer,'claims') if evidence(claim)]
-   history.append({'question':q,'claims':claims})
+   try:rr=research(q)
+   except Exception:rr=[]
+   if not rr:
+    try:rr=research(q+' industrial project benchmark feasibility design capacity')
+    except Exception:rr=[]
+   rr=list({str(r['id']):r for r in [*rr,*S.sources]}.values())[:16]
+   context=f'Project {S.project}; capacity {S.capacity}; site {S.site}; technology {S.route}; approved inputs {S.a}. Question: {q}.'
+   prompt=context+' Return claims array with answer, basis, quote, source_ids. Give a useful recommendation with units, assumptions and uncertainty. Clearly distinguish hypothetical screening assumptions from published facts. Never invent quotations or source IDs. If evidence is insufficient, give a conditional preliminary estimate or explain what inputs are needed.'
+   answer=ask(prompt+' Use hypothetical screening assumptions when necessary.',rr)
+   claims=[claim for claim in items(answer,'claims') if isinstance(claim.get('answer'),str) and claim['answer'].strip()]
+   history.append({'question':q,'claims':claims,'error':'No usable AI response. Retry with product, location and scale specified.'})
    st.rerun()
-  except Exception as exc:st.warning(str(exc))
+  except Exception as exc:st.warning('Research or AI request failed. Retry later or narrow the question. '+str(exc))
  if S.a:
   st.markdown('**Calculate a what-if**')
   field=st.selectbox('Approved economic input',list(S.a),format_func=lambda key:f"{key} ({units.get(key,'years')})")
