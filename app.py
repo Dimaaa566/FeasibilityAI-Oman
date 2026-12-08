@@ -1310,6 +1310,9 @@ elif S.step==5:
  m,rows=metrics(reviewed)
  if m:
   st.metric('Minimum selling price at current MARR',f"{m['MSP, NPV=0 (OMR/unit)']:,.2f} OMR/{S.unit}")
+  ammonia='ammonia' in (S.project+' '+str(S.get('project_definition',{}).get('product',''))).lower()
+  st.metric('Levelized cost of ammonia (LCOA)' if ammonia else 'Levelized cost of production (LCOP)',f"{m['LCOP (OMR/unit)']:,.2f} OMR/{S.unit}")
+  st.caption('Discounted lifetime investment and operating costs, net of terminal recovery, divided by discounted output. Pre-income-tax, unlevered; no by-product revenue credit.')
   def formatted(value,decimals=0):
    return 'Unreached' if value is None else f'{value:,.{decimals}f}'
   p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
@@ -1488,7 +1491,7 @@ elif S.step==6:
    else:st.warning('No fully scored economically viable market scenario established.')
    S.done['market_matrix']=matrix
   if comparisons:
-   st.dataframe(pd.DataFrame(comparisons).reindex(columns=['Application','Additional CAPEX','Additional fixed OPEX','Additional unit OPEX','Addressable demand','Annual output','Selling price','MSP, NPV=0 (OMR/unit)','NPV, project (OMR)','IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)']),hide_index=True)
+   st.dataframe(pd.DataFrame(comparisons).reindex(columns=['Application','Additional CAPEX','Additional fixed OPEX','Additional unit OPEX','Addressable demand','Annual output','Selling price','LCOP (OMR/unit)','MSP, NPV=0 (OMR/unit)','NPV, project (OMR)','IRR, project (%)','ROI, year 1 project (%)','Simple payback (years)']),hide_index=True)
    S.done['market_comparisons']=comparisons
   if S.done.get('selected_market'):st.write('Selected market:',S.done['selected_market'].get('name'))
   st.caption('Sales volume is capped at addressable demand; the model assumes production can be reduced accordingly with installed capital and fixed costs unchanged. Unverified inputs are not scored. Downstream conversion to a different product requires a separate engineering basis.')
