@@ -190,14 +190,18 @@ def diagram(profile, selected, detailed=False):
         if detailed:names=['Hopper and crusher',*names[1:-1],'Product cooler','Inspection and palletizer']
     else:
         names=['Water treatment',names[0],*(names[2:] if profile=='ammonia' else []),'Product storage']
-        if detailed:names=['Water polishing',*names[1:-1],'Product conditioning','Product storage / export']
+        if detailed:names=['Water treatment',*names[1:-1],'Product conditioning','Product storage / export']
     nodes=[f'n{i} [label={json.dumps(name, ensure_ascii=False)}]' for i,name in enumerate(names)]
     edges=[f'n{i} -> n{i+1}' for i in range(len(names)-1)]
     if detailed and profile=='ammonia':
         nodes.append(f'nitrogen [label={json.dumps(selected["Nitrogen separation"]["name"], ensure_ascii=False)}]')
         edges.extend(['air -> nitrogen [label="Air"]','nitrogen -> n2 [label="N₂"]'])
     if detailed and profile in ('ammonia','hydrogen'):
-        edges.extend(['power -> n1 [label="Electricity"]','n1 -> oxygen [label="O₂"]'])
+        nodes.append('power [label="Plant-wide renewable electricity supply"]')
+        edges.extend(['power -> n1 [label="Electrolyzer power"]','n1 -> oxygen [label="O₂"]'])
+        if profile=='ammonia':
+            edges.extend(['power -> nitrogen [label="ASU power"]','power -> n2 [label="Synthesis and compression power"]'])
+            edges[1]='n1 -> n2 [label="H₂"]'
     if detailed and profile=='brick':
         edges.extend(['water -> n1 [label="Forming water"]','fuel -> n3 [label="Fuel"]'])
-    return 'digraph { rankdir=TB; node [shape=box, style="rounded,filled", fillcolor="#eaf4fa"]; '+ '; '.join(nodes+edges)+' }'
+    return 'digraph { rankdir=TB; graph [nodesep=0.45, ranksep=0.65]; node [shape=box, style="rounded,filled", fillcolor="#eaf4fa"]; '+ '; '.join(nodes+edges)+' }'
