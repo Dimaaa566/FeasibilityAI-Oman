@@ -236,7 +236,9 @@ def run_once(key,fn):
  return S.done.get(key)
 def metrics(a):
  try:return calculate(a)
- except Exception:return None,[]
+ except Exception as exc:
+  S['economic_calculation_error']=str(exc)
+  return None,[]
 def verdict(m):
  if not m:return 'INSUFFICIENT DATA','warning'
  if S.get('case') in cases:return 'ILLUSTRATIVE CASE — NOT MARKET VALIDATED','warning'
@@ -1097,6 +1099,7 @@ elif S.step==4:
   with st.expander('Unresolved inputs'):st.write(', '.join(missing))
  if missing and st.button('Review economic evidence gaps'):
   S.basis=dict(proposed);S.a={}
+  S.done.pop('investment_review',None)
   for key in ('recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
   go(5)
  if S.get('case') not in cases:
@@ -1234,6 +1237,15 @@ elif S.step==4:
    go(5)
   except Exception as e:st.error(str(e))
 elif S.step==5:
+ if not S.a:
+  saved=S.done.get('investment_review',{})
+  candidate_basis=saved.get('inputs',{}) if saved.get('site')==S.site and saved.get('capacity')==S.capacity and saved.get('route')==S.route else {}
+  if candidate_basis and st.button('Restore saved investment review'):
+   try:
+    candidate={k:v['value'] for k,v in candidate_basis.items()}
+    calculate(candidate)
+    S.a=candidate;S.basis=dict(candidate_basis);st.rerun()
+   except Exception as exc:st.error('Saved review is incomplete or invalid: '+str(exc))
  from economics import cashflow_timeline, published_validation
  with st.expander('Economic model validation',expanded=False):
   st.caption('Independent uniform annual cash-flow example. Default reference values: Sullivan et al., Engineering Economy, 16th ed. Change both the inputs and reference answers to validate another example. This does not modify project economics.')
@@ -1395,9 +1407,12 @@ elif S.step==5:
     for url in row.get('links',[]):st.markdown(f'[Source]({url})')
  else:
   st.warning('Economic indicators are unavailable because required inputs are missing or invalid.')
-  gaps=[{'Input':key,'Unit':unit} for key,unit in units.items() if key not in S.basis]
+  if reviewed:st.error('Calculation detail: '+S.get('economic_calculation_error','Unknown error'))
+  else:st.info('No complete approved investment baseline is available. Your research and saved investment inputs are retained.')
+  gaps=[{'Input':key,'Unit':unit,'Status':'Missing' if key not in S.basis else 'Saved — not yet approved'} for key,unit in units.items() if key not in reviewed]
   if gaps:
-   with st.expander('Unresolved economic inputs'):st.dataframe(pd.DataFrame(gaps),hide_index=True)
+   with st.expander('Unresolved economic inputs',expanded=True):st.dataframe(pd.DataFrame(gaps),hide_index=True)
+  if st.button('Return to investment estimation and resolve inputs',type='primary'):go(4)
  if st.button('Continue to market optimization',type='primary',disabled=not m or reviewed!=S.a):go(6)
 elif S.step==6:
  st.subheader('Market & product utilization optimization')
