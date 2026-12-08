@@ -37,13 +37,14 @@ def test_market_manual_scenario_ui():
     state['unit']='tonne'
     state['site']='Duqm'
     state['a']=fixture()
-    state['done']={}
+    state['done']={'market_options':[{'name':'Early route'}]}
     app.run(timeout=15)
     assert not list(app.exception)
     next(w for w in app.text_input if w.label=='Market or product application').set_value('Hypothetical export')
     next(w for w in app.button if w.label=='Add hypothetical market').click().run(timeout=15)
     assert not list(app.exception)
-    assert state['done']['market_options'][0]['name']=='Hypothetical export'
+    assert state['done']['economic_market_options'][0]['name']=='Hypothetical export'
+    assert state['done']['market_options'][0]['name']=='Early route'
     for prefix,value in [('Net selling price',100),('Additional installed capital',0),('Additional annual fixed OPEX',0),('Additional variable cost',0),('Addressable annual sales volume',10)]:
         next(w for w in app.number_input if w.label.startswith(prefix)).set_value(value)
     next(w for w in app.checkbox if w.label.startswith('Confirm scope')).check().run(timeout=15)
