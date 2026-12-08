@@ -1493,6 +1493,14 @@ elif S.step==6:
   if S.done.get('selected_market'):st.write('Selected market:',S.done['selected_market'].get('name'))
   st.caption('Sales volume is capped at addressable demand; the model assumes production can be reduced accordingly with installed capital and fixed costs unchanged. Unverified inputs are not scored. Downstream conversion to a different product requires a separate engineering basis.')
  if st.button('Continue to sensitivity & risk',type='primary',disabled=not bool(S.done.get('selected_market'))):go(7)
+ if st.button('Continue with approved economic baseline',disabled=not bool(metrics(S.get('market_plant_baseline',S.a))[0])):
+  if S.get('market_plant_baseline') is not None:
+   S.a=S.pop('market_plant_baseline')
+   S.basis=S.pop('market_plant_basis',S.basis)
+  for k in ('selected_market','scenarios','sensitivity','sensitivity_thresholds','risk_register'):S.done.pop(k,None)
+  S.done['market_comparison_skipped']=True
+  go(7)
+ st.caption('Optional: skip incremental market scenarios and assess risk using the approved plant economics. No additional costs or demand assumptions are inserted.')
 elif S.step==7:
  from sensitivity import DRIVERS, assess_sensitivity, economic_thresholds, risk_register
  import altair as alt
