@@ -329,14 +329,35 @@ if S.step==0:
   st.caption('A case study fills in the project description. Set your own design basis or research benchmarks before approving.')
   if selected_template is None:
    st.stop()
- mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))))
+ mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))),format_func=lambda x:'AI-recommended design basis' if x=='Automatic with manual overrides' else 'User-defined design basis')
  for key,value in {'sector':prior.get('sector',''),'name':S.project,'product':prior.get('product',''),
                    'unit':S.unit,'preferred':prior.get('preferred_location',''),'budget':prior.get('budget')}.items():
   S.setdefault('definition_'+key,value)
- sector=st.text_input('Industrial sector',key='definition_sector',placeholder='For example, chemicals or packaging')
  project=st.text_input('Project name',key='definition_name')
- product=st.text_input('Product type',key='definition_product',placeholder='For example, green ammonia')
- unit=st.text_input('Production unit',key='definition_unit',help='Use one consistent unit, such as tonne, kg or piece.')
+ research_requested=st.button('Research design basis with AI',disabled=not project.strip() or mode=='Manual (research off)')
+ identify_requested=st.button('Identify industrial project with AI',disabled=not project.strip())
+ if identify_requested or (research_requested and (S.get('definition_identified_name')!=project.strip() or not S.get('definition_product') or not S.get('definition_sector'))):
+  with st.spinner('Researching industrial classification and product routes…'):
+   try:
+    records,errors=collect(project.strip(),extra='industrial product classification manufacturing process production routes annual production units Oman')
+    rows=register_evidence(records,errors)
+    result=ask('Identify the industrial sector, product, production unit and industrial classification for '+project.strip()+'. Return JSON with sector, product, unit, classification, routes (list of strings). Use retrieved evidence; do not invent classification codes. If several routes exist, retain the broad product and list alternatives.',rows)
+    if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):raise RuntimeError('Incomplete industrial identification.')
+    for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
+    S['definition_classification']=result.get('classification')
+    S['definition_routes']=result.get('routes',[])
+    S['definition_identified_name']=project.strip()
+    S.pop('definition_recommendations',None)
+   except Exception as exc:
+    st.warning('Industrial identification unavailable. Retry or enter the product details manually. '+str(exc)[:200])
+ with st.expander('Industrial classification and editable product details',expanded=not bool(S.get('definition_product')) and bool(project)):
+  sector=st.text_input('Industrial sector',key='definition_sector',placeholder='For example, chemicals or packaging')
+  product=st.text_input('Product type',key='definition_product',placeholder='For example, green ammonia')
+  unit=st.text_input('Production unit',key='definition_unit',help='Use one consistent unit, such as tonne, kg or piece.')
+  if S.get('definition_identified_name')==project.strip():
+   st.caption(str(S.get('definition_classification') or 'Classification not established'))
+   routes=S.get('definition_routes',[])
+   if isinstance(routes,list):st.write('Candidate production routes: '+', '.join(str(x) for x in routes))
  with st.expander('Optional preferences'):
   preferred=st.text_input('Preferred location (optional)',key='definition_preferred')
   budget=st.number_input('Available investment budget (OMR, optional)',min_value=0.,value=None,key='definition_budget',placeholder='Leave blank if unknown')
@@ -349,13 +370,16 @@ if S.step==0:
  old_inputs=prior.get('approved_inputs',{})
  ready=all(signature[:4])
  manual=mode=='Manual (research off)'
- if st.button('Research design basis with AI',disabled=not ready or manual):
+ if research_requested:
   with st.spinner('Finding comparable capacities and operating assumptions…'):
-   subject=f'{product.strip()} production'
+   subject=product.strip() or project.strip()
    topics=['commercial plant annual production capacity '+unit.strip(),
            'techno economic operating hours capacity utilization plant lifetime feasibility assumptions']
    with ThreadPoolExecutor(max_workers=2) as pool:
-    results=list(pool.map(lambda topic:collect(subject,extra=topic),topics))
+    def safe_collect(topic):
+     try:return collect(subject,extra=topic)
+     except Exception as exc:return [],['Design basis search failed: '+str(exc)[:200]]
+    results=list(pool.map(safe_collect,topics))
    from location_catalog import capacity_references
    capacity_rows,operating_rows=[register_evidence(records,errors) for records,errors in results]
    known_rows=register_evidence(capacity_references(subject),[])
@@ -373,10 +397,13 @@ if S.step==0:
       '{value,unit,passage_id,basis}, with basis explaining relevance and any comparator limitations. Require the number and unit in the '
       'cited passage. Distinguish project lifetime from financing or construction duration, and effective annual output utilization from unrelated percentages. Hours must be the gross scheduled window before downtime, not net on-stream hours. '
       'Omit unsupported fields. Do not invent numbers, references or links.',selected),selected)
-   except RuntimeError as exc:
+   except Exception as exc:
+    S['design_basis_error']=str(exc)[:300]
     response={}
+   if not isinstance(response,dict):response={}
    for key,target in {'capacity':unit+'/year','hours':'hours/year','utilization':'fraction','years':'years'}.items():
     raw=response.get(key,{})
+    if not isinstance(raw,dict):continue
     match=evidence(raw)
     validated=normalize_observation(raw,target,match)
     if validated and number(validated,key) is not None and str(raw.get('basis','')).strip():
@@ -399,9 +426,10 @@ if S.step==0:
                                     'links':[method_url]})
    S['definition_recommendations']={'signature':signature,'values':recommendations}
   for key,item in recommendations.items():
-   if S.get('definition_'+key) is None and prior.get('approved_inputs',{}).get(key,{}).get('value') is None:
+   if S.get('definition_'+key) is None or S.get('definition_ai_applied',{}).get(key)==S.get('definition_'+key):
     value=item['value']
     S['definition_'+key]=int(value) if key=='years' else float(value*(100 if key=='utilization' else 1))
+    S.setdefault('definition_ai_applied',{})[key]=S['definition_'+key]
  snapshot=S.get('definition_recommendations',{})
  suggested=snapshot.get('values',{}) if snapshot.get('signature')==signature and not manual else {}
  inputs={}

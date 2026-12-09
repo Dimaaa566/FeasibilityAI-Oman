@@ -26,7 +26,7 @@ MONEY = {'USD': r'(?:USD|US\s*dollars?)', 'OMR': r'(?:OMR|RO|Omani\s+rials?)', '
 
 def canonical(unit):
     compact=re.sub(r'\s+per\s+', '/', str(unit).strip().casefold()).replace('³','3').replace(' ','')
-    aliases={'tonnes':'tonne','metrictonnes':'tonne','metrictonne':'tonne','yr':'year','annum':'year','hrs':'hour','hr':'hour','hours':'hour','usd$':'usd','us$':'usd','mwh_e':'mwh','kwh_e':'kwh','kwh-electric':'kwh','litre':'l','litres':'l','liter':'l','liters':'l'}
+    aliases={'tonnes':'tonne','t':'tonne','kilograms':'kg','kilogram':'kg','years':'years','metrictonnes':'tonne','metrictonne':'tonne','yr':'year','annum':'year','hrs':'hour','hr':'hour','hours':'hour','usd$':'usd','us$':'usd','mwh_e':'mwh','kwh_e':'kwh','kwh-electric':'kwh','litre':'l','litres':'l','liter':'l','liters':'l'}
     return '/'.join(aliases.get(part,part) for part in compact.split('/'))
 
 
@@ -155,6 +155,7 @@ def scoped_ratio(key, spec, product_unit, normalize_item):
 
 def mass_capacity(quote, product=None):
     """Accept a mass figure only when the same clause makes it annual output."""
+    # Explicit annual mass rates with a capacity/output label; never annualize daily rates.
     for clause in re.split(r'[;.]\s+|,\s+(?=(?:about|and|while)\b)', quote, flags=re.I):
         if product and re.search(r'\b(?:produce|production|capacity|output)\b',clause,re.I):
             matches=re.findall(rf'(?<![\d,.])({NUMBER})\s*(?:metric\s+)?(?:tonnes?|tons?)\s+of\s+(.+?)(?=\s+and\s+{NUMBER}|[;.]|$)',clause,re.I)
@@ -164,6 +165,11 @@ def mass_capacity(quote, product=None):
                 return local[0]
             if matches:
                 continue
+        explicit=re.search(
+            rf'\b(?:capacity|output|production)\b[^.;0-9]{{0,45}}({NUMBER})\s*(million|thousand)?\s*(?:metric\s+)?(?:tonnes?|t)\s*(?:per\s+(?:year|annum)|/\s*(?:year|yr|y)|annually)\b',
+            clause,re.I)
+        if explicit and not re.search(r'\b(?:wastewater|effluent|inventory|storage|waste handling)\b',clause,re.I):
+            return float(explicit[1].replace(',',''))*{'million':1e6,'thousand':1e3}.get((explicit[2] or '').lower(),1)
         abbreviated=re.search(
             rf'\b(?:capacity|output|production)\b[^.;0-9]{{0,28}}({NUMBER})\s*([km])t\s*(?:pa|/y(?:r|ear)?|per\s+annum)\b',
             clause,re.I)
@@ -191,7 +197,7 @@ def capacity_from_excerpt(project, target_unit, records):
     """Recover a documented mass nameplate benchmark when AI extraction is unavailable."""
     from assessment_tools import local_capacity_source
 
-    if canonical(target_unit) not in ('tonne','tonnes','t'):
+    if canonical(target_unit) not in ('tonne','tonnes','t','kg'):
         return None
     def terms(value):
         return {w.rstrip('s') if w.endswith('s') and not w.endswith('ss') else w
@@ -210,7 +216,7 @@ def capacity_from_excerpt(project, target_unit, records):
                 continue
             local=local_capacity_source(row)
             matches.append((not local,-coverage,row['id'],{
-                'value':value,'quote':sentence.strip(),
+                'value':normalize(value,'tonne',target_unit),'quote':sentence.strip(),
                 'basis':'Published annual nameplate output for the cited comparator. Confirm product mix, market and scale before adopting.',
                 'source_ids':[row['id']],'local':local}))
     return min(matches,key=lambda row:row[:3])[3] if matches else None
