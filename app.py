@@ -334,7 +334,9 @@ if S.step==0:
                    'unit':S.unit,'preferred':prior.get('preferred_location',''),'budget':prior.get('budget')}.items():
   S.setdefault('definition_'+key,value)
  project=st.text_input('Project name',key='definition_name')
- if st.button('Identify industrial project with AI',disabled=not project.strip()):
+ research_requested=st.button('Research design basis with AI',disabled=not project.strip() or mode=='Manual (research off)')
+ identify_requested=st.button('Identify industrial project with AI',disabled=not project.strip())
+ if identify_requested or (research_requested and (S.get('definition_identified_name')!=project.strip() or not S.get('definition_product') or not S.get('definition_sector'))):
   with st.spinner('Researching industrial classification and product routes…'):
    try:
     records,errors=collect(project.strip(),extra='industrial product classification manufacturing process production routes annual production units Oman')
@@ -368,9 +370,9 @@ if S.step==0:
  old_inputs=prior.get('approved_inputs',{})
  ready=all(signature[:4])
  manual=mode=='Manual (research off)'
- if st.button('Research design basis with AI',disabled=not project.strip() or manual):
+ if research_requested:
   with st.spinner('Finding comparable capacities and operating assumptions…'):
-   subject=f'{product.strip() or project.strip()} production'
+   subject=product.strip() or project.strip()
    topics=['commercial plant annual production capacity '+unit.strip(),
            'techno economic operating hours capacity utilization plant lifetime feasibility assumptions']
    with ThreadPoolExecutor(max_workers=2) as pool:
