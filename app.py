@@ -368,13 +368,16 @@ if S.step==0:
  old_inputs=prior.get('approved_inputs',{})
  ready=all(signature[:4])
  manual=mode=='Manual (research off)'
- if st.button('Research design basis with AI',disabled=not ready or manual):
+ if st.button('Research design basis with AI',disabled=not project.strip() or manual):
   with st.spinner('Finding comparable capacities and operating assumptions…'):
-   subject=f'{product.strip()} production'
+   subject=f'{product.strip() or project.strip()} production'
    topics=['commercial plant annual production capacity '+unit.strip(),
            'techno economic operating hours capacity utilization plant lifetime feasibility assumptions']
    with ThreadPoolExecutor(max_workers=2) as pool:
-    results=list(pool.map(lambda topic:collect(subject,extra=topic),topics))
+    def safe_collect(topic):
+     try:return collect(subject,extra=topic)
+     except Exception as exc:return [],['Design basis search failed: '+str(exc)[:200]]
+    results=list(pool.map(safe_collect,topics))
    from location_catalog import capacity_references
    capacity_rows,operating_rows=[register_evidence(records,errors) for records,errors in results]
    known_rows=register_evidence(capacity_references(subject),[])
@@ -392,10 +395,13 @@ if S.step==0:
       '{value,unit,passage_id,basis}, with basis explaining relevance and any comparator limitations. Require the number and unit in the '
       'cited passage. Distinguish project lifetime from financing or construction duration, and effective annual output utilization from unrelated percentages. Hours must be the gross scheduled window before downtime, not net on-stream hours. '
       'Omit unsupported fields. Do not invent numbers, references or links.',selected),selected)
-   except RuntimeError as exc:
+   except Exception as exc:
+    S['design_basis_error']=str(exc)[:300]
     response={}
+   if not isinstance(response,dict):response={}
    for key,target in {'capacity':unit+'/year','hours':'hours/year','utilization':'fraction','years':'years'}.items():
     raw=response.get(key,{})
+    if not isinstance(raw,dict):continue
     match=evidence(raw)
     validated=normalize_observation(raw,target,match)
     if validated and number(validated,key) is not None and str(raw.get('basis','')).strip():
@@ -418,9 +424,10 @@ if S.step==0:
                                     'links':[method_url]})
    S['definition_recommendations']={'signature':signature,'values':recommendations}
   for key,item in recommendations.items():
-   if S.get('definition_'+key) is None and prior.get('approved_inputs',{}).get(key,{}).get('value') is None:
+   if S.get('definition_'+key) is None or S.get('definition_ai_applied',{}).get(key)==S.get('definition_'+key):
     value=item['value']
     S['definition_'+key]=int(value) if key=='years' else float(value*(100 if key=='utilization' else 1))
+    S.setdefault('definition_ai_applied',{})[key]=S['definition_'+key]
  snapshot=S.get('definition_recommendations',{})
  suggested=snapshot.get('values',{}) if snapshot.get('signature')==signature and not manual else {}
  inputs={}
