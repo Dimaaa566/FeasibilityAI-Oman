@@ -329,14 +329,33 @@ if S.step==0:
   st.caption('A case study fills in the project description. Set your own design basis or research benchmarks before approving.')
   if selected_template is None:
    st.stop()
- mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))))
+ mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))),format_func=lambda x:'AI-recommended design basis' if x=='Automatic with manual overrides' else 'User-defined design basis')
  for key,value in {'sector':prior.get('sector',''),'name':S.project,'product':prior.get('product',''),
                    'unit':S.unit,'preferred':prior.get('preferred_location',''),'budget':prior.get('budget')}.items():
   S.setdefault('definition_'+key,value)
- sector=st.text_input('Industrial sector',key='definition_sector',placeholder='For example, chemicals or packaging')
  project=st.text_input('Project name',key='definition_name')
- product=st.text_input('Product type',key='definition_product',placeholder='For example, green ammonia')
- unit=st.text_input('Production unit',key='definition_unit',help='Use one consistent unit, such as tonne, kg or piece.')
+ if st.button('Identify industrial project with AI',disabled=not project.strip()):
+  with st.spinner('Researching industrial classification and product routes…'):
+   try:
+    records,errors=collect(project.strip(),extra='industrial product classification manufacturing process production routes annual production units Oman')
+    rows=register_evidence(records,errors)
+    result=ask('Identify the industrial sector, product, production unit and industrial classification for '+project.strip()+'. Return JSON with sector, product, unit, classification, routes (list of strings). Use retrieved evidence; do not invent classification codes. If several routes exist, retain the broad product and list alternatives.',rows)
+    if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):raise RuntimeError('Incomplete industrial identification.')
+    for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
+    S['definition_classification']=result.get('classification')
+    S['definition_routes']=result.get('routes',[])
+    S['definition_identified_name']=project.strip()
+    S.pop('definition_recommendations',None)
+   except Exception as exc:
+    st.warning('Industrial identification unavailable. Retry or enter the product details manually. '+str(exc)[:200])
+ with st.expander('Industrial classification and editable product details',expanded=not bool(S.get('definition_product')) and bool(project)):
+  sector=st.text_input('Industrial sector',key='definition_sector',placeholder='For example, chemicals or packaging')
+  product=st.text_input('Product type',key='definition_product',placeholder='For example, green ammonia')
+  unit=st.text_input('Production unit',key='definition_unit',help='Use one consistent unit, such as tonne, kg or piece.')
+  if S.get('definition_identified_name')==project.strip():
+   st.caption(str(S.get('definition_classification') or 'Classification not established'))
+   routes=S.get('definition_routes',[])
+   if isinstance(routes,list):st.write('Candidate production routes: '+', '.join(str(x) for x in routes))
  with st.expander('Optional preferences'):
   preferred=st.text_input('Preferred location (optional)',key='definition_preferred')
   budget=st.number_input('Available investment budget (OMR, optional)',min_value=0.,value=None,key='definition_budget',placeholder='Leave blank if unknown')
