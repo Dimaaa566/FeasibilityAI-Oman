@@ -464,16 +464,23 @@ if S.step==0:
     st.markdown('**'+{'capacity':'Annual Design Capacity','hours':'Annual Operating Hours','years':'Project Lifetime'}[key]+'**')
     item=suggested.get(key,{})
     st.metric('AI recommendation',f"{item['value']:,.2f}".rstrip('0').rstrip('.') if 'value' in item else 'Not established')
-    inputs[key]=st.number_input(label,min_value=1 if key=='years' else 0.,max_value=maximum,value=None,key='definition_'+key)
     if key=='capacity':
      from design_units import compatible_units, unit_factor
      choices=compatible_units(unit)
      display_unit=st.selectbox('Capacity unit',choices,key='capacity_display_unit_'+unit)
      factor=unit_factor(unit,display_unit)
-     if factor!=1:
-      shown=st.number_input('Capacity in selected unit',min_value=0.,value=float((inputs[key] or 0)*factor),key='capacity_converted_'+unit+'_'+display_unit+'_'+str(inputs[key]))
-      inputs[key]=shown/factor
+     if factor==1:
+      inputs[key]=st.number_input(label,min_value=0.,value=None,key='definition_capacity')
+     else:
+      base=S.get('definition_capacity')
+      converted_key='capacity_converted_'+unit+'_'+display_unit
+      def save_conversion():
+       S['definition_capacity']=S[converted_key]/factor if S[converted_key] is not None else None
+      S[converted_key]=None if base is None else float(base*factor)
+      shown=st.number_input(label,min_value=0.,value=None,key=converted_key,on_change=save_conversion)
+      inputs[key]=None if shown is None else shown/factor
     else:
+     inputs[key]=st.number_input(label,min_value=1 if key=='years' else 0.,max_value=maximum,value=None,key='definition_'+key)
      st.selectbox('Unit', [target],key='definition_display_'+key)
  S.setdefault('definition_utilization',old_inputs.get('utilization',{}).get('value',.9)*100)
  inputs['utilization']=S['definition_utilization'] or 90.
@@ -1372,7 +1379,7 @@ elif S.step==5:
   reviewed['price']=st.number_input('Market selling price scenario · OMR/'+S.unit,min_value=0.,value=float(seed['price']),key=f'{draft_key}_{revision}_price')
   with st.expander('Edit all independent financial and operating inputs',expanded=False):
    for key,value in seed.items():
-    if key in ('discount','price'):continue
+    if key in ('discount','price','utilization'):continue
     unit=units.get(key,'OMR' if key in ('engineering','land_capital') else 'years' if key=='depreciation_years' else 'input units')
     label=key.replace('_',' ').capitalize()+' · '+('%' if unit=='fraction' else unit)
     widget=f'{draft_key}_{revision}_{key}'
