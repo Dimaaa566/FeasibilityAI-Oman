@@ -170,6 +170,13 @@ def render(state,ask,register,go):
         for stage,value in advice[0].items():
             state[prefix+stage]=value
     advice=state.get(key+'_advice')
+    if st.button('Approve all stages', key=prefix+'_approve_all'):
+        for stage,options in stages.items():
+            names=[o['name'] for o in options]
+            prior=saved.get('stage_technologies',{}).get(stage)
+            name=state.get(prefix+stage,prior if prior in names else names[0])
+            if name in names:
+                state[prefix+stage+name+'_accept']=True
     selected={}
     acknowledged=[]
     for idx,(stage,options) in enumerate(stages.items(),1):
@@ -229,6 +236,10 @@ def render(state,ask,register,go):
             st.dataframe(pd.DataFrame(route['installed_packages']),hide_index=True,width='stretch')
         for field,v in route['engineering_transfer'].items():
             st.write(f"{field.title()} · {v['value']:,.4f} {v['unit']} · {v['basis']}")
+    if not all(acknowledged):
+        st.caption('Approval requires review of: '+', '.join(s for s,ok in zip(stages,acknowledged) if not ok)+'.')
+    if issue:
+        st.caption('Resolve the technical compatibility issue above before approval.')
     if st.button('Approve engineering assessment',type='primary',disabled=bool(issue) or not all(acknowledged)):
         if route!=saved:invalidate(state)
         state.route=route['name']
