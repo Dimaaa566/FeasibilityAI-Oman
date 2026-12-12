@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from research import collect
 from printable import render_report
 from evidence_selection import COSTS, relevant, hydrate_passages
-from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
+from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range, dependent_screening
 from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable, RequestTooLarge, InvalidCompletion
 from cache_store import cached
 from benchmarks import industry_estimates, throughput, RATE
@@ -109,7 +109,10 @@ def resolve_draft(draft, approved):
   rejected[key]=(f'Required cost driver {driver} is unresolved' if driver and driver not in {**approved,**derived,**legacy}
                 else f"{spec.get('method','direct')} screening recipe failed numeric, scope, scaling or applicability checks")
  draft['validation_rejections']=rejected
- return {**legacy,**derived,**downstream}
+ combined={**legacy,**derived,**downstream}
+ if draft.get('general_screening'):
+  combined.update(dependent_screening({**approved,**combined},S.capacity,number))
+ return combined
 
 
 def items(result, key):
@@ -936,6 +939,7 @@ elif S.step==4:
          'approved_keys':list(previous.get('approved_keys',[])),
          'benchmarks':list(previous.get('benchmarks',[])),
          'equipment_item_costs':dict(previous.get('equipment_item_costs',{})),
+         'general_screening':bool(S.done.get('engineering',{}).get('selected_route')),
          'adopted':False}
   retained=resolve_draft(state,{**proposed,**seed})
   groups=(
