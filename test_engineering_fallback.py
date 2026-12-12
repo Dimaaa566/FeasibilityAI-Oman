@@ -120,8 +120,8 @@ def test_investment_resume_retries_unresolved_batch(monkeypatch):
     assert 'equipment' in state['investment_draft']['recipes']
     next(b for b in app.button if b.label=='Resume preliminary engineering estimate').click().run()
     assert len(calls)>2
-    assert any('capital' in q for q in searches)
-    assert sum('capital' in q for q in searches)>=2
+    assert not any('capital' in q for q in searches)  # Reuse existing research, including after interruption.
+    assert any('Return JSON parameters keyed by input' in p for p in calls)
     assert not any('Request equipment (' in p for p in calls[2:])
     assert len(state['investment_draft']['completed_batches'])==4
     assert 'equipment' in state['investment_draft']['recipes']
