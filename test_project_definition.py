@@ -8,15 +8,15 @@ def test_definition_manual_approval_keeps_optional_budget_blank():
     next(w for w in app.selectbox if w.label == 'Assessment type').select('Manual (research off)')
     for key, value in [('Industrial sector','Manufacturing'), ('Project name','Paper box plant'), ('Product type','Corrugated cardboard'), ('Preferred location (optional)','Sohar')]:
         next(w for w in app.text_input if w.label == key).set_value(value)
-    for key,value in {'capacity':24000.,'hours':7400.,'utilization':82.,'years':20}.items():
+    for key,value in {'capacity':24000.,'hours':7400.,'years':20}.items():
         next(w for w in app.number_input if w.key == 'definition_'+key).set_value(value)
     app.run()
-    next(w for w in app.button if w.label == 'Approve project definition and continue').click().run()
+    next(w for w in app.button if w.label == 'Approve and continue').click().run()
     assert not app.exception
     assert app.session_state['step'] == 1
     definition=app.session_state['project_definition']
     assert definition['budget'] is None
-    assert definition['approved_inputs']['utilization']['value'] == .82
+    assert definition['approved_inputs']['utilization']['value'] == .9
     assert definition['preferred_location'] == 'Sohar'
 
 
@@ -33,7 +33,7 @@ def test_blank_capacity_fetches_cited_comparator_without_overwriting_edits(monke
         next(w for w in app.text_input if w.label==key).set_value(value)
     next(w for w in app.number_input if w.key=='definition_hours').set_value(7500.)
     app.run()
-    next(w for w in app.button if w.label=='Research design basis with AI').click().run()
+    next(w for w in app.button if w.label=='Research project with AI').click().run()
     assert not app.exception
     assert any(panel.label=='Design Basis and References' and not panel.proto.expanded for panel in app.expander)
     assert any('100,000 tonne/year' in item.value for item in app.caption)
@@ -63,12 +63,12 @@ def test_case_templates_edit_and_follow_regular_project_flow(monkeypatch):
         assert app.text_input(key='definition_product').value==product
         assert app.number_input(key='definition_capacity').value is None
         assert app.number_input(key='definition_budget').value is None
-        assert next(b for b in app.button if b.label=='Research design basis with AI').proto.disabled is False
+        assert next(b for b in app.button if b.label=='Research project with AI').proto.disabled is False
         app.text_input(key='definition_name').set_value(name+' study')
-        for key,value in {'capacity':12000.,'hours':7500.,'utilization':80.,'years':22}.items():
+        for key,value in {'capacity':12000.,'hours':7500.,'years':22}.items():
             app.number_input(key='definition_'+key).set_value(value)
         app.run()
-        next(b for b in app.button if b.label=='Approve project definition and continue').click().run()
+        next(b for b in app.button if b.label=='Approve and continue').click().run()
         assert not app.exception
         assert app.session_state['step']==1
         assert app.session_state['case']=='Automatic with manual overrides'
