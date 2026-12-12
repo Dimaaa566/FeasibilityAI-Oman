@@ -215,3 +215,40 @@ def test_non_case_investment_approval_transfers_calculated_costs(monkeypatch):
     assert math.isclose(m['Annual fixed OPEX (OMR)'],2300)
     assert math.isclose(m['TCI (OMR)'],3699.65)
     assert m['MSP, NPV=0 (OMR/unit)']>0
+
+
+def test_individual_equipment_resume(monkeypatch):
+    import cloud_ai, research, json
+    from streamlit.testing.v1 import AppTest
+    from pathlib import Path
+    monkeypatch.setattr(research,'collect',lambda *a,**kw:([],[]))
+    calls=[]
+    interrupted=[False]
+    def complete(prompt,json_mode=False):
+        calls.append(prompt)
+        if 'Estimate one Test mill' in prompt and not interrupted[0]:
+            interrupted[0]=True
+            raise cloud_ai.QuotaUnavailable('Test interruption')
+        if 'Estimate one Test crusher' in prompt:
+            return json.dumps({'unit_cost_omr':1000,'basis':'Synthetic crusher price only'})
+        if 'Estimate one Test mill' in prompt:
+            return json.dumps({'unit_cost_omr':2000,'basis':'Synthetic mill price only'})
+        return '{}'
+    monkeypatch.setattr(cloud_ai,'complete',complete)
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')),default_timeout=60)
+    schedule=[{'equipment':'Test crusher','count':2,'basis':'Test duty A'},
+              {'equipment':'Test mill','count':1,'basis':'Test duty B'}]
+    for k,v in dict(step=4,project='Synthetic equipment resume',capacity=1000,unit='tonne',
+                    site='Test location',route='Test route',done={'engineering':{'selected_route':{'equipment_schedule':schedule}},
+                    'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}).items():
+        app.session_state[k]=v
+    app.run()
+    next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
+    assert not app.exception
+    assert len(app.session_state['investment_draft']['equipment_item_costs'])==1
+    next(b for b in app.button if b.label=='Resume preliminary engineering estimate').click().run()
+    assert not app.exception
+    draft=app.session_state['investment_draft']
+    assert sum(i['count']*i['unit_cost_omr'] for i in draft['recipes']['equipment']['items'])==4000
+    assert sum('Estimate one Test crusher' in p for p in calls)==1
+    assert sum('Estimate one Test mill' in p for p in calls)==2
