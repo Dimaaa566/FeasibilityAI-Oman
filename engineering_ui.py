@@ -168,6 +168,8 @@ def render(state,ask,register,go):
                     *(counts.get(k,0)-before.get(k,0) for k in ('http_requests','cache_hits','rate_limits')))
         state[key+'_advice']=advice
         for stage,value in advice[0].items():
+            if state.get(prefix+stage)!=value:
+                state[prefix+stage+value+'_accept']=False
             state[prefix+stage]=value
     advice=state.get(key+'_advice')
     if st.button('Approve all stages', key=prefix+'_approve_all'):
