@@ -154,6 +154,19 @@ def calculate_draft(draft, approved, capacity, validate):
                 continue
             value=quantity*rate
             basis=f"{PRODUCTS[key][2]}: {quantity:g} × {rate:g}. {basis}"
+        elif method=='equipment_items' and key=='equipment':
+            items=spec.get('items')
+            if not isinstance(items,list) or not items or len(items)>60:
+                continue
+            if any(not isinstance(i,dict) or not _basis(i) or not isinstance(i.get('name'),str)
+                   or not i['name'].strip() or not _positive(i.get('count'))
+                   or int(i['count'])!=i['count'] or not _positive(i.get('unit_cost_omr')) for i in items):
+                continue
+            if len({i['name'].strip().casefold() for i in items})!=len(items):
+                continue
+            value=sum(i['count']*i['unit_cost_omr'] for i in items)
+            basis='Hypothetical bare equipment schedule: '+ '; '.join(
+                f"{i['name']}: {i['count']:g} × {i['unit_cost_omr']:g} OMR ({_basis(i)})" for i in items)+'. '+basis
         elif method=='scaled_package' and key=='equipment':
             reference_cost, reference_capacity, exponent=(spec.get(k) for k in
                 ('reference_cost','reference_capacity','exponent'))
