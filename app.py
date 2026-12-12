@@ -965,7 +965,43 @@ elif S.step==4:
    equipment_names=' '.join(str(m.get('equipment','')) for m in route.get('equipment_schedule',[]) if isinstance(m,dict))
    # Reuse evidence collected by preceding stages rather than searching every parameter.
    if len(keys)>1:
-    queue[0:0]=[(batch,[k]) for k in keys]
+    # Preserve item-level equipment recovery; consolidate other small requests.
+    if 'equipment' in keys:
+     queue[0:0]=[(batch,['equipment']),(batch,[k for k in keys if k!='equipment'])]
+     continue
+    chunk=keys[:3]
+    rest=keys[3:]
+    schemas=[]
+    for field in chunk:
+     unit=expected[field]
+     if field in FACTORS:
+      schema='method:factor,rate fraction of '+FACTORS[field][0]
+     elif field in PRODUCTS:
+      q,p,_=PRODUCTS[field]
+      schema=f'method:quantity_rate,quantity,rate,quantity_unit:{q.format(unit=S.unit)},rate_unit:{p.format(unit=S.unit)}'
+     elif field in ('energy','water','gas','land','land_capital','working_capital','waste','other'):
+      schema='method:direct,value or operands with numerator/denominator or quantity/rate'
+     else:
+      schema='method:direct,value'
+     schemas.append(f'{field} ({unit}): {schema}; unit,basis')
+    prompt=(f'COMPACT INVESTMENT. {S.project[:120]}; {S.site[:60]}; {S.capacity:g} {S.unit}/year. '
+            f'Equipment: {equipment_names[:180]}. Return JSON parameters keyed by input: '+ '; '.join(schemas)+
+            '. Use short engineering rationales and reasonable scenario estimates; zero only with explicit not_applicable:true and explanation. Never invent citations.')
+    excerpts=relevant(list(S.sources),patterns,3)
+    try:
+     payload=ask_screening(prompt,excerpts)
+    except RequestTooLarge:
+     queue[0:0]=[(batch,[k]) for k in chunk]+([(batch,rest)] if rest else [])
+     continue
+    except RuntimeError as exc:
+     state['paused']=str(exc)
+     break
+    state['recipes'].update(draft_inputs(payload,chunk,expected))
+    state['calculations'].update({k:v for k,v in fixed_recipes(payload.get('operands'),{k:v[0] for k,v in FACTORS.items()}).items() if k in chunk})
+    resolved=resolve_draft(state,{**proposed,**state['seed']})
+    if batch not in state['completed_batches']:state['completed_batches'].append(batch)
+    S['investment_draft']=state
+    queue[0:0]=([(batch,rest)] if rest else [])+[(batch,[k]) for k in chunk if k not in resolved and k not in state['seed']]
     continue
    excerpts=relevant(list(S.sources),patterns,8)
    k=keys[0]
@@ -978,7 +1014,7 @@ elif S.step==4:
    elif k=='equipment':
     schema='method:equipment_items,unit:OMR,basis,items:[{name,count,unit_cost_omr,basis}] for bare equipment'
    elif k in ('energy','water','gas'):
-    schema='method:direct,value,unit,basis; explain consumption per product unit; not_applicable:true only if inactive'
+    schema='method:direct,value,unit,basis; not_applicable:true only if inactive; also return top-level operands keyed by input with numerator and denominator each {value,unit,basis,assumption:true}'
    if k=='equipment' and route.get('equipment_schedule'):
     schedule=route['equipment_schedule']
     item_costs=state.setdefault('equipment_item_costs',dict(previous.get('equipment_item_costs',{})))
