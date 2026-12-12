@@ -34,6 +34,10 @@ class QuotaUnavailable(RuntimeError):
 
 
 
+class RequestTooLarge(RuntimeError):
+    """Provider rejected request size; caller may split the work."""
+
+
 class ModelUnavailable(RuntimeError):
     """A model-specific error permits a bounded same-provider fallback."""
 
@@ -65,7 +69,7 @@ def _complete_uncached(prompt, json_mode=False):
             continue
         try:
             return _request_model(prompt,json_mode,key,candidate,base,is_groq)
-        except ModelUnavailable as exc:
+        except (ModelUnavailable, RequestTooLarge) as exc:
             last=exc
     if is_groq and all(_MODEL_COOLDOWN.get(candidate,0)>time.monotonic() for candidate in candidates):
         raise QuotaUnavailable('Groq free-model quota is cooling down. Resume after the quota resets.')
@@ -95,6 +99,11 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
         if not response.ok:
             logging.getLogger('feasibility.ai').warning(
                 'completion groq=%s status=%d attempt=%d',is_groq,response.status_code,attempt+1)
+        if response.status_code == 413:
+            if attempt == 0 and is_groq:
+                payload['max_completion_tokens'] = 700
+                continue
+            raise RequestTooLarge('Cloud AI request exceeds provider limits (HTTP 413).')
         if response.status_code == 429:
             try:
                 delay = float(response.headers.get('Retry-After', 2 ** attempt))
