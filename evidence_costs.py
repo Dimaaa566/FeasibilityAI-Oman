@@ -155,6 +155,8 @@ def scoped_ratio(key, spec, product_unit, normalize_item):
 
 def mass_capacity(quote, product=None):
     """Accept a mass figure only when the same clause makes it annual output."""
+    if re.search(r'\b(?:feedstock|feed capacity|input capacity|storage|inventory|waste\s+\w+|raw material intake)\b', quote, re.I):
+        return None
     # Explicit annual mass rates with a capacity/output label; never annualize daily rates.
     for clause in re.split(r'[;.]\s+|,\s+(?=(?:about|and|while)\b)', quote, flags=re.I):
         if product and re.search(r'\b(?:produce|production|capacity|output)\b',clause,re.I):
@@ -212,12 +214,20 @@ def capacity_from_excerpt(project, target_unit, records):
             continue
         for sentence in re.split(r'(?<=[.!?])\s+',row['text']):
             value=mass_capacity(sentence, next((w for w in reversed(re.findall(r'[a-z]{3,}', project.casefold())) if w in keywords and w not in {'green','renewable'}),None))
-            if value is None:
+            # Some studies place a rate before an acronym defined in the abstract.
+            rate = re.search(rf'\b({NUMBER})\s*(?:t|tonnes?)\s*/\s*(?:y|yr|year)\s+([A-Z]{{2,10}})\s+production\b', sentence)
+            if rate and value is None:
+                definition = re.search(r'([\w -]{3,100})\s*\('+rate[2]+r'\)', row['text'])
+                if definition and len(terms(definition[1]) & keywords)>=min(2,len(keywords)):
+                    value = float(rate[1].replace(',',''))
+            if not value:
                 continue
             local=local_capacity_source(row)
             matches.append((not local,-coverage,row['id'],{
                 'value':normalize(value,'tonne',target_unit),'quote':sentence.strip(),
-                'basis':'Published annual nameplate output for the cited comparator. Confirm product mix, market and scale before adopting.',
+                'basis':('Conceptual study scale only. Verify product route and commercial applicability.'
+                         if re.search(r'\b(?:conceptual|hypothetical|preprint)\b',row['text'],re.I)
+                         else 'Published annual nameplate output for the cited comparator. Confirm product mix, market and scale before adopting.'),
                 'source_ids':[row['id']],'local':local}))
     return min(matches,key=lambda row:row[:3])[3] if matches else None
 

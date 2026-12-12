@@ -198,6 +198,20 @@ def scholarly(q):
                         'text': abstract, 'kind': 'Open access abstract'})
     return out
 
+def bing_feed(query):
+    """Read the free public search feed without following result links."""
+    from xml.etree import ElementTree
+    response = _get('https://www.bing.com/search', params={'format':'rss','q':query})
+    rows = []
+    for item in ElementTree.fromstring(response.content).iter('item'):
+        title = item.findtext('title') or ''
+        text = item.findtext('description') or ''
+        url = item.findtext('link') or ''
+        if text and search_relevance(query, title, text):
+            rows.append(dict(title=title, text=text, url=url, kind='Bing search excerpt'))
+    return rows
+
+
 def crossref(q):
     response = _get('https://api.crossref.org/works', params={
         'query.bibliographic': q, 'rows': 8, 'filter': 'has-abstract:true'})
@@ -293,7 +307,10 @@ def _queries(project, extra):
         return [f'{product} Oman annual production capacity',
                 f'{product} Oman annual capacity site:opaz.gov.om',
                 f'{product} Oman annual production site:fm.gov.om',
-                f'{product} annual output announced industrial facility']
+                f'{product} production plant annual capacity']
+    if extra.startswith('techno economic scheduled'):
+        return [q, f'{project} "plant life" "operating hours" feasibility study',
+                f'{project} "project lifetime" production site:gov OR site:edu']
     return [q, f'{project} Oman {extra} site:investoman.om OR site:opaz.gov.om OR site:madayn.om', f'{project} {extra} techno-economic assessment']
 
 def _collect(project, extra='', deep=False):
@@ -308,13 +325,18 @@ def _collect(project, extra='', deep=False):
         jobs.append((lambda q:osti(q,subject), f'{subject} {topic}'))
     if 'annual production capacity' in extra or 'equipment installed capital' in extra:
         jobs.append((oman_news,project))
-    if os.getenv('OPENALEX_API_KEY'):
+    design = extra.startswith(('industrial product classification', 'commercial plant annual production capacity',
+                               'techno economic scheduled operating hours'))
+    if design:
+        jobs.append((bing_feed, academic))
+    if design or os.getenv('OPENALEX_API_KEY'):
         jobs.append((scholarly, academic))
     out, errors = [], []
-    pool = ThreadPoolExecutor(max_workers=min(6, len(jobs)))
+    pool = ThreadPoolExecutor(max_workers=min(8, len(jobs)))
     futures = {pool.submit(fn, query): (fn.__name__, query) for fn, query in jobs}
     try:
-        for future in as_completed(futures, timeout=24):
+        deadline = 10 if design else 24
+        for future in as_completed(futures, timeout=deadline):
             name, query = futures[future]
             try:
                 for record in future.result():

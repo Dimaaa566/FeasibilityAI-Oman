@@ -28,6 +28,8 @@ def cached(namespace, key, fn):
         return json.loads(row[0])
 
     value = fn()
+    if value is None:
+        return None
     if namespace == 'research' and (not value or not value[0]):
         return value
     now = time.time()

@@ -1,10 +1,12 @@
 """Compatible annual production units; no cross-dimensional conversions."""
 GROUPS = (
+    {"hours/year":1., "days/year":24., "minutes/year":1/60},
+    {"years":12., "months":1.},
     {"tonne":1000., "kg":1., "kt":1000000.},
     {"m3":1000., "litre":1.},
     {"unit":1., "piece":1.},
 )
-ALIASES = {"t":"tonne","tonnes":"tonne","metric tonnes":"tonne","kilograms":"kg","m³":"m3","litres":"litre","liter":"litre","liters":"litre","units":"unit","pieces":"piece"}
+ALIASES = {"l":"litre","kilogram":"kg","metric tonne":"tonne","t":"tonne","tonnes":"tonne","metric tonnes":"tonne","kilograms":"kg","m³":"m3","litres":"litre","liter":"litre","liters":"litre","units":"unit","pieces":"piece"}
 def canonical_unit(unit):
     u=unit.strip().casefold()
     return ALIASES.get(u,u)

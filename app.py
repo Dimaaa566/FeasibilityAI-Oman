@@ -3,7 +3,7 @@ from pathlib import Path
 from economics import calculate
 from engineering_assessment import profile_for
 from engineering_fallback import calculate_recipes, recipe_map, fixed_recipes
-from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, export_price_comparisons, mass_capacity, normalize_observation, scoped_ratio
+from evidence_costs import RATIO_FIELDS, capacity_from_excerpt, engineering_equipment, equipment_only, export_price_comparisons, normalize_observation, scoped_ratio
 from assessment_tools import NPV, SCALING_METHOD, local_capacity_source, register_benchmarks, scale_cost, stress, validate_not_applicable, what_if
 from concurrent.futures import ThreadPoolExecutor
 from research import collect
@@ -12,6 +12,7 @@ from evidence_selection import COSTS, relevant, hydrate_passages
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
 from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable
 from cache_store import cached
+from design_research import design_observation, restore_snapshot
 st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
 S=st.session_state
 steps=['Project definition','Market screening','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Market economic comparison','Sensitivity & risk','Final decision']
@@ -272,7 +273,7 @@ def show(m):
 def reset_downstream():
  S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V6.0 development assessment')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.1.1')
 st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
  st.header('Assessment progress')
@@ -321,7 +322,8 @@ if S.step==0:
  if template in templates:
   S.setdefault('definition_case',template)
   S.setdefault('active_definition_template',template)
- st.radio('How would you like to start?',('Start a New Project','Select a Case Study'),
+ options=st.expander('Case studies and assessment settings',expanded=S['definition_start']=='Select a Case Study')
+ options.radio('How would you like to start?',('Start a New Project','Select a Case Study'),
           key='definition_start',on_change=change_start)
  if S['definition_start']=='Select a Case Study':
   selected_template=st.selectbox('Case study',tuple(templates),index=None,
@@ -329,13 +331,19 @@ if S.step==0:
   st.caption('A case study fills in the project description. Set your own design basis or research benchmarks before approving.')
   if selected_template is None:
    st.stop()
- mode=st.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))),format_func=lambda x:'AI-recommended design basis' if x=='Automatic with manual overrides' else 'User-defined design basis')
+ mode=options.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))),format_func=lambda x:'AI-recommended design basis' if x=='Automatic with manual overrides' else 'User-defined design basis')
  for key,value in {'sector':prior.get('sector',''),'name':S.project,'product':prior.get('product',''),
                    'unit':S.unit,'preferred':prior.get('preferred_location',''),'budget':prior.get('budget')}.items():
   S.setdefault('definition_'+key,value)
  project=st.text_input('Project name',key='definition_name')
  research_requested=st.button('Research project with AI',disabled=not project.strip() or mode=='Manual (research off)')
+ if S.get('definition_identified_name',project.strip())!=project.strip() and not S.get('active_definition_template'):
+  for field in ('sector','product','capacity','hours','years','utilization'):
+   S['definition_'+field]='' if field in ('sector','product') else None
+  for field in ('identified_name','research_batch','recommendations','ai_applied'):
+   S.pop('definition_'+field,None)
  if research_requested:
+  S.pop('definition_research_batch',None)
   with st.spinner('Researching industrial classification and product routes…'):
    try:
     from time import monotonic
@@ -346,16 +354,20 @@ if S.step==0:
     def safe_project_search(topic):
      try:return collect(project.strip(),extra=topic)
      except Exception as exc:return [],[str(exc)]
-    cache=S.setdefault('completed_project_research',{})
     cache_key=' '.join(project.casefold().split())
-    if cache_key in cache:
-     groups,project_rows,result=cache[cache_key]
+    snapshot=cached('completed_project_v711',cache_key,lambda:None)
+    if snapshot:
+     groups,result=restore_snapshot(snapshot,register_evidence)
+     project_rows=list({row['id']:row for group in groups for row in group[:5]}.values())
     else:
      with ThreadPoolExecutor(max_workers=3) as pool:
       batches=list(pool.map(safe_project_search,topics))
      groups=[register_evidence(records,errors) for records,errors in batches]
      project_rows=list({row['id']:row for group in groups for row in group[:5]}.values())
-     result=ask('Research '+project.strip()+'. Return JSON with sector, product, unit (base production unit without /year), classification, feedstock, overview, routes. Respect specified feedstock. Also return capacity, hours, utilization, years each as {value,unit,passage_id,basis}. Use exact numerical evidence, gross scheduled hours, annual nameplate capacity and project lifetime. Omit unsupported numbers. Overview must cover purpose, materials, process and applications. Do not invent citations.',project_rows)
+     result=ask('Research '+project.strip()+'. Return JSON with sector, product, unit (base production unit without /year), classification, feedstock, overview, routes. Respect specified feedstock. Also return capacity, hours, utilization, years each as {value,unit,passage_id,basis}. Use exact numerical evidence, gross scheduled hours, annual nameplate capacity and project lifetime. Omit unsupported numbers. Prefer government, academic and producer sources. Use a two-sentence overview. Overview must cover purpose, materials, process and applications. Do not invent citations.',project_rows)
+    for field in ('capacity','hours','years','utilization'):
+     if isinstance(result.get(field),dict):
+      result[field]={k:result[field].get(k) for k in ('value','unit','basis','passage_id')}
     S['definition_research_batch']=(project.strip(),groups,project_rows,result)
     S['definition_research_seconds']=monotonic()-started
     if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):
@@ -365,11 +377,17 @@ if S.step==0:
     for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
     S['definition_classification']=result.get('classification')
     S['definition_routes']=result.get('routes',[])
-    S['definition_overview']=result.get('overview','')
+    overview=result.get('overview')
+    if not isinstance(overview,str) or not overview.strip():
+     overview=f"{result['product']} production in the {result['sector']} sector."
+     if isinstance(result.get('routes'),list) and result['routes']:
+      overview+=' Candidate routes include '+', '.join(map(str,result['routes']))+'.'
+    S['definition_overview']=overview
     S['definition_feedstock']=result.get('feedstock',[])
     S['definition_identified_name']=project.strip()
     S.pop('definition_recommendations',None)
    except Exception as exc:
+    research_requested=False
     st.warning('Industrial identification unavailable. Retry or enter the product details manually. '+str(exc)[:200])
  if S.get('definition_identified_name')==project.strip() and S.get('definition_overview'):
   st.write(S['definition_overview'])
@@ -404,7 +422,7 @@ if S.step==0:
    else:
     capacity_rows,operating_rows=[],[]
     selected=[]
-   baseline=capacity_from_excerpt(product.strip() or subject,unit,capacity_rows)
+   baseline=capacity_from_excerpt(product.strip() or subject,unit,list({row["id"]:row for row in capacity_rows+selected+operating_rows}.values()))
    recommendations={}
    if baseline and evidence(baseline):
     recommendations['capacity']={**baseline,'status':'Published Oman comparator' if baseline['local'] else 'Published international comparator'}
@@ -418,15 +436,13 @@ if S.step==0:
     raw=response.get(key,{})
     if not isinstance(raw,dict):continue
     match=[row for row in evidence(raw) if row['id'] in {item['id'] for item in selected}]
-    validated=normalize_observation(raw,target,match)
+    validated=design_observation(key,raw,target,match,product)
     if validated and number(validated,key) is not None and str(raw.get('basis','')).strip():
      value=validated['value']
-     if key=='hours' and (not 1<=value<=8760 or not re.search(r'\b(?:scheduled|calendar|gross|before downtime)\b',raw['quote'],re.I)):continue
+     if key=='hours' and not 1<=value<=8760:continue
      if key=='utilization' and not 0<value<=1:continue
      if key=='years' and (not 1<=value<=100 or int(value)!=value):continue
      if key=='capacity' and unit.strip().casefold() in {'t','tonne','tonnes','metric tonnes'}:
-      term=next(iter(re.findall(r'[a-z]+',product.casefold())[-1:]),None)
-      if mass_capacity(raw.get('quote',''),term) is None and not re.search(r'\b(?:capacity|annual output|per year|annually)\b',raw.get('quote',''),re.I):continue
       local=any(local_capacity_source(row) for row in match)
       if recommendations.get('capacity',{}).get('local') and not local:continue
      recommendations[key]={**raw,**validated,'status':'Source-linked benchmark — confirm applicability'}
@@ -438,8 +454,10 @@ if S.step==0:
     recommendations.setdefault(key,{'value':value,'basis':reason,'status':'Reference screening assumption — approval required',
                                     'links':[method_url]})
    S['definition_recommendations']={'signature':signature,'values':recommendations}
-   if batch and batch[0]==project.strip() and all(k in recommendations for k in ('capacity','hours','years')) and S.get('definition_identified_name')==project.strip():
-    S.setdefault('completed_project_research',{})[' '.join(project.casefold().split())]=(batch[1],batch[2],batch[3])
+   if (batch and isinstance(result.get('overview'),str) and result['overview'].strip()
+       and all(recommendations.get(k,{}).get('source_ids') for k in ('capacity','hours','years'))
+       and all(batch[3].get(k) for k in ('sector','product','unit'))):
+    cached('completed_project_v711',cache_key,lambda:[groups,result])
   for key,item in recommendations.items():
    if S.get('definition_'+key) is None or S.get('definition_ai_applied',{}).get(key)==S.get('definition_'+key):
     value=item['value']
@@ -449,11 +467,13 @@ if S.step==0:
  suggested=snapshot.get('values',{}) if snapshot.get('signature')==signature and not manual else {}
  if S.get('definition_identified_name')==project.strip() and S.get('definition_research_seconds') is not None:
   st.caption(f"Research and AI response: {S['definition_research_seconds']:.1f} seconds")
- if st.button('Restore AI values',disabled=not bool(suggested)):
+ if suggested and st.button('Restore AI values'):
   for key,item in suggested.items():
    S['definition_'+key]=int(item['value']) if key=='years' else float(item['value']*(100 if key=='utilization' else 1))
  inputs={}
- columns=st.columns(3)
+ show_design=manual or bool(suggested) or bool(prior) or bool(S.get('active_definition_template'))
+ cards=st.container() if show_design else st.expander('Enter design values manually')
+ columns=cards.columns(3)
  for index,key in enumerate(('capacity','hours','years')):
   label,target,maximum=fields[key]
   initial=old_inputs.get(key,{}).get('value')
@@ -463,25 +483,36 @@ if S.step==0:
    with st.container(border=True):
     st.markdown('**'+{'capacity':'Annual Design Capacity','hours':'Annual Operating Hours','years':'Project Lifetime'}[key]+'**')
     item=suggested.get(key,{})
-    st.metric('AI recommendation',f"{item['value']:,.2f}".rstrip('0').rstrip('.') if 'value' in item else 'Not established')
-    if key=='capacity':
-     from design_units import compatible_units, unit_factor
-     choices=compatible_units(unit)
-     display_unit=st.selectbox('Capacity unit',choices,key='capacity_display_unit_'+unit)
-     factor=unit_factor(unit,display_unit)
-     if factor==1:
-      inputs[key]=st.number_input(label,min_value=0.,value=None,key='definition_capacity')
-     else:
-      base=S.get('definition_capacity')
-      converted_key='capacity_converted_'+unit+'_'+display_unit
-      def save_conversion():
-       S['definition_capacity']=S[converted_key]/factor if S[converted_key] is not None else None
-      S[converted_key]=None if base is None else float(base*factor)
-      shown=st.number_input(label,min_value=0.,value=None,key=converted_key,on_change=save_conversion)
-      inputs[key]=None if shown is None else shown/factor
+    from design_units import compatible_units, unit_factor
+    base_unit=unit if key=='capacity' else target
+    selector='capacity_display_unit_'+unit if key=='capacity' else 'definition_display_'+key
+    display_unit=st.selectbox('Capacity unit' if key=='capacity' else 'Unit',compatible_units(base_unit),key=selector)
+    factor=unit_factor(base_unit,display_unit)
+    suffix=display_unit+('/year' if key=='capacity' else '')
+    recommended=f"{item['value']*factor:,.6f}".rstrip('0').rstrip('.')+' '+suffix if 'value' in item else 'Not established'
+    st.metric('AI recommendation',recommended)
+    if item.get('basis','').startswith('Conceptual'):
+     st.caption(item['basis'])
+    if item.get('status','').startswith('Reference screening'):
+     st.caption('Generic screening assumption. Confirm for this project.')
+    canonical_key='definition_'+key
+    # Keep the canonical value alive while Streamlit retires hidden widgets.
+    S[canonical_key]=S.get(canonical_key)
+    if factor==1:
+     inputs[key]=st.number_input(label,min_value=1 if key=='years' else 0.,max_value=maximum,value=None,key=canonical_key)
     else:
-     inputs[key]=st.number_input(label,min_value=1 if key=='years' else 0.,max_value=maximum,value=None,key='definition_'+key)
-     st.selectbox('Unit', [target],key='definition_display_'+key)
+     converted_key=f'{key}_converted_{base_unit}_{display_unit}'
+     def save_conversion(dest=canonical_key,src=converted_key,scale=factor,whole=key=='years'):
+      shown=S[src]
+      S[dest]=None if shown is None else (int(shown/scale) if whole else shown/scale)
+     base=S[canonical_key]
+     S[converted_key]=None if base is None else (int(base*factor) if key=='years' else float(base*factor))
+     if key=='years':
+      shown=st.selectbox('Project lifetime (months)',range(12,1201,12),index=None,key=converted_key,on_change=save_conversion)
+      st.caption('Financial cash flows use whole years.')
+     else:
+      shown=st.number_input('Annual operating time' if key=='hours' else label,min_value=0.,max_value=maximum*factor if maximum else None,value=None,format='%.6f',key=converted_key,on_change=save_conversion)
+     inputs[key]=S[canonical_key]
  S.setdefault('definition_utilization',old_inputs.get('utilization',{}).get('value',.9)*100)
  inputs['utilization']=S['definition_utilization'] or 90.
  if inputs['capacity']:
@@ -497,6 +528,7 @@ if S.step==0:
     display=f"{value:,.3f}".rstrip('0').rstrip('.')
     st.write(f"{label.replace(' (optional initially)','')}: {display} {target} · {item['status']}")
     st.caption(item['basis'])
+    if item.get('quote'):st.caption(item['quote'])
     for url in dict.fromkeys(item.get('links') or [row['url'] for row in evidence(item)]):
      st.markdown(f'[Source for {label.replace(" (optional initially)","")}]({url})')
  st.caption('Enter or edit the three design values, then approve. Capacity may be left blank while researching, and is required to start the assessment.')
@@ -1135,7 +1167,7 @@ elif S.step==4:
    st.caption('Enter your values, then select Apply manual inputs before approval. Overrides are recorded as user-provided assumptions.')
    invalid=[];overrides={}
    for k in sorted(active_units,key=lambda key:key not in unresolved):
-    if k=='capacity':continue
+    if k in ('capacity','utilization'):continue
     prior=S.get('manual_inputs',{}).get(k,S.basis.get(k,{}))
     initial=str(prior['value']) if prior.get('status')=='User scenario assumption' else ('N/A' if prior.get('status')=='User scenario assumption — not applicable' else '')
     current=proposed.get(k,{}).get('value')
@@ -1372,7 +1404,6 @@ elif S.step==5:
   st.subheader('Live economic assumptions')
   st.caption('MARR is the approved project discount rate, not the loan interest rate. Edits are hypothetical until approved. Capacity changes hold installed scope fixed; revisit engineering for resizing.')
   reviewed['utilization']=st.number_input('Capacity utilization (%)',min_value=0.01,max_value=100.,value=float(seed['utilization']*100),key=f'{draft_key}_{revision}_utilization')/100
-  st.caption(f"Actual annual production: {reviewed['capacity']*reviewed['utilization']:,.2f} {S.unit}/year")
   reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(seed['discount']*100),key=f'{draft_key}_{revision}_marr')/100
   st.caption(S.basis.get('discount',{}).get('basis','Inherited screening assumption; confirm investor hurdle rate.'))
 
@@ -1389,6 +1420,7 @@ elif S.step==5:
      reviewed[key]=st.number_input(label,min_value=0,value=int(value),step=1,key=widget)
     else:
      reviewed[key]=st.number_input(label,min_value=0.,value=float(value),format='%.6f',key=widget)
+  st.caption(f"Actual annual production: {reviewed['capacity']*reviewed['utilization']:,.2f} {S.unit}/year")
   if reviewed!=approved_economic:
    st.caption('Unapproved scenario · results below update automatically.')
  m,rows=metrics(reviewed)
@@ -1459,7 +1491,7 @@ elif S.step==5:
    S.setdefault('economic_original_baseline',dict(approved_economic))
    S.a=dict(reviewed)
    S.basis={**S.basis,**{k:{'value':v,'status':'User scenario assumption','basis':'Approved live economic edit; not independently sourced.','links':[]} for k,v in reviewed.items() if v!=approved_economic.get(k)}}
-   for key in ('scenarios','sensitivity','sensitivity_thresholds','risk_register','recommendations','alternatives'):S.done.pop(key,None)
+   for key in ('scenarios','sensitivity','sensitivity_thresholds','risk_register','recommendations','alternatives','market_matrix','market_comparisons','selected_market'):S.done.pop(key,None)
    st.rerun()
   timeline=pd.DataFrame(cashflow_timeline(m,rows)).set_index('year')
   st.subheader('Annual cash flow · OMR')
