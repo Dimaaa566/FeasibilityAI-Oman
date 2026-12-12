@@ -973,6 +973,34 @@ elif S.step==4:
     schema='method:equipment_items,unit:OMR,basis,items:[{name,count,unit_cost_omr,basis}] for bare equipment'
    elif k in ('energy','water','gas'):
     schema='operands:{'+k+':{basis,numerator,denominator}}; each operand {value,unit,basis,assumption:true} or passage_id for evidence'
+   if k=='equipment' and route.get('equipment_schedule'):
+    schedule=route['equipment_schedule']
+    item_costs=state.setdefault('equipment_item_costs',dict(previous.get('equipment_item_costs',{})))
+    try:
+     for index,machine in enumerate(schedule):
+      name=str(machine['equipment'])
+      count=int(machine['count'])
+      if count<=0:raise RuntimeError('Invalid approved equipment count.')
+      item_id=f'{index}:{name}:{count}:{machine.get("basis","")}'
+      if item_id in item_costs:continue
+      sources=research(f'{name} {str(machine.get("basis",""))[:150]} bare equipment purchase price benchmark')
+      question=(f'COMPACT INVESTMENT. {S.project[:100]}; {S.capacity:g} {S.unit}/year. '
+                f'Estimate one {name[:100]} sized for {str(machine.get("basis",""))[:200]}. '
+                'Return JSON {unit_cost_omr:number,basis:string}. Explain price proxy and currency conversion. '
+                'Hypothetical only, no invented published citations; omit if unsupported.')
+      item=ask_screening(question,sources)
+      value=item.get('unit_cost_omr')
+      if type(value) not in (int,float) or not math.isfinite(value) or value<=0 or not str(item.get('basis','')).strip():
+       raise RuntimeError('Unresolved equipment price: '+name)
+      item_costs[item_id]={'name':f'{index+1}. {name}','count':count,'unit_cost_omr':value,'basis':str(item['basis'])[:500]}
+      S['investment_draft']=state
+     state['recipes']['equipment']={'method':'equipment_items','unit':'OMR','basis':'Hypothetical itemized purchase costs, excluding installation.','items':[item_costs[f'{i}:{m["equipment"]}:{int(m["count"])}:{m.get("basis","")}'] for i,m in enumerate(schedule)]}
+     S['investment_draft']=state
+     continue
+    except RuntimeError as exc:
+     state['paused']=str(exc)
+     S['investment_draft']=state
+     break
    prompt=(f'COMPACT INVESTMENT. {S.project[:160]}; {S.site[:80]}; {S.capacity:g} {S.unit}/year. '
            f'Request {k} ({expected[k]}). Equipment: {equipment_names[:250]}. '
            f'JSON: parameters:{{{k}:{{{schema}}}}}; observations:{{{k}:{{value,unit,passage_id,basis}}}}. '
@@ -986,7 +1014,7 @@ elif S.step==4:
      continue
     try:
      excerpts=excerpts[:2]
-     payload=ask_screening(prompt,excerpts)
+     payload=ask_screening(prompt,excerpts[:1])
     except RuntimeError as smaller_exc:
      state['paused']=str(smaller_exc)
      state['trace'].setdefault(keys[0],{})['interpretation']=state['paused']
