@@ -971,9 +971,11 @@ elif S.step==4:
     for key in keys:state['trace'].setdefault(key,{})['interpretation']=state['paused']
     break
    observations=payload.get('observations',{})
+   if not isinstance(observations,dict):observations={}
+   observations={**{k:payload[k] for k in keys if isinstance(payload.get(k),dict)},**observations}
    state['recipes'].update(draft_inputs(payload,keys,expected))
    if isinstance(observations,dict):
-    extracted={**observations,'published_benchmarks':payload.get('published_benchmarks',[])}
+    extracted={**observations,**{k:payload[k] for k in ('equipment_scaling','cost_recipes','paired_observations') if isinstance(payload.get(k),dict)},'published_benchmarks':payload.get('published_benchmarks',[])}
     found=extract(keys,excerpts,state['benchmarks'] if batch=='capital' else None,trace=state['trace'],payload=extracted)
     state['seed'].update({key:value for key,value in found.items() if key in keys})
    equations=fixed_recipes(payload.get('operands'),{key:value[0] for key,value in FACTORS.items()})
