@@ -320,3 +320,19 @@ def test_general_screening_costs_transfer_to_economics():
     assert math.isclose(m['Annual fixed OPEX (OMR)'],2580)
     assert math.isclose(a['working_capital'],(800*14.8+2580)/12)
     assert m['TCI (OMR)']>3800
+
+
+def test_waste_intensity_rejects_annual_mass_and_preserves_valid_cost():
+    from screening import draft_inputs, calculate_draft
+    targets={'raw':'OMR/tonne','waste':'OMR/tonne'}
+    def recipe(quantity,rate):
+        return {'method':'quantity_rate','quantity':quantity,'rate':rate,
+                'quantity_unit':'tonne/tonne','rate_unit':'OMR/tonne',
+                'unit':'OMR/tonne','basis':'Synthetic material balance test'}
+    payload={'raw':recipe(1.05,10),'waste':recipe(900,1)}
+    results=calculate_draft(draft_inputs(payload,list(targets),targets),{},50000,lambda x,k:x.get('value'))
+    assert 'waste' not in results
+    payload['waste']=recipe(.05,20)
+    results=calculate_draft(draft_inputs(payload,list(targets),targets),{},50000,lambda x,k:x.get('value'))
+    assert results['waste']['value']==1
+    assert 50000*.9*results['waste']['value']==45000
