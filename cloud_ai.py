@@ -64,6 +64,7 @@ def _complete_uncached(prompt, json_mode=False):
     is_groq = urlsplit(base).hostname == 'api.groq.com'
     candidates = list(dict.fromkeys((model, *_FREE_GROQ_MODELS))) if is_groq else [model]
     last = None
+    oversized = None
     for candidate in candidates:
         if is_groq and _MODEL_COOLDOWN.get(candidate,0) > time.monotonic():
             continue
@@ -71,9 +72,10 @@ def _complete_uncached(prompt, json_mode=False):
             return _request_model(prompt,json_mode,key,candidate,base,is_groq)
         except (ModelUnavailable, RequestTooLarge) as exc:
             last=exc
+            if isinstance(exc,RequestTooLarge): oversized=exc
     if is_groq and all(_MODEL_COOLDOWN.get(candidate,0)>time.monotonic() for candidate in candidates):
         raise QuotaUnavailable('Groq free-model quota is cooling down. Resume after the quota resets.')
-    raise last or RuntimeError('No eligible AI model is available.')
+    raise oversized or last or RuntimeError('No eligible AI model is available.')
 
 
 def _request_model(prompt,json_mode,key,model,base,is_groq):
@@ -83,7 +85,10 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
     if json_mode:
         payload['response_format'] = {'type': 'json_object'}
     if is_groq:
-        payload['max_completion_tokens'] = 2300 if 'hypothetical screening assumptions' in str(prompt) else 3200
+        compact=str(prompt).startswith('COMPACT INVESTMENT')
+        payload['max_completion_tokens'] = 650 if compact else 2300 if 'hypothetical screening assumptions' in str(prompt) else 3200
+        if compact and len(str(prompt).encode('utf-8'))>2400:
+            raise RequestTooLarge('Compact investment input exceeds 2400-byte conservative budget.')
         if model in ('openai/gpt-oss-20b','openai/gpt-oss-120b'):
             payload['reasoning_effort'] = 'low'
     for attempt in range(2):
@@ -100,8 +105,18 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
             logging.getLogger('feasibility.ai').warning(
                 'completion groq=%s status=%d attempt=%d',is_groq,response.status_code,attempt+1)
         if response.status_code == 413:
+            try:
+                error=response.json().get('error',{})
+                code=str(error.get('code',''))
+                message=str(error.get('message',''))
+                # Log only known diagnostic categories and numeric limits, never echoed prompts or secrets.
+                category='token limit' if 'token' in message.lower() else 'payload limit' if 'size' in message.lower() else 'unspecified'
+                limits=re.findall(r'(?i)(?:limit|requested|maximum|allowed)\s*[:=]?\s*[0-9,]+',message)[:6]
+                logging.getLogger('feasibility.ai').warning('413 model=%s category=%s limits=%s input_bytes=%d output_budget=%s',model,category,limits,len(str(prompt).encode()),payload.get('max_completion_tokens'))
+            except (ValueError,AttributeError,TypeError):
+                pass
             if attempt == 0 and is_groq:
-                payload['max_completion_tokens'] = 700
+                payload['max_completion_tokens'] = min(payload['max_completion_tokens'],350)
                 continue
             raise RequestTooLarge('Cloud AI request exceeds provider limits (HTTP 413).')
         if response.status_code == 429:
