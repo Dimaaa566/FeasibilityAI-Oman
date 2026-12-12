@@ -334,28 +334,32 @@ if S.step==0:
                    'unit':S.unit,'preferred':prior.get('preferred_location',''),'budget':prior.get('budget')}.items():
   S.setdefault('definition_'+key,value)
  project=st.text_input('Project name',key='definition_name')
- research_requested=st.button('Research design basis with AI',disabled=not project.strip() or mode=='Manual (research off)')
- identify_requested=st.button('Identify industrial project with AI',disabled=not project.strip())
- if identify_requested or (research_requested and (S.get('definition_identified_name')!=project.strip() or not S.get('definition_product') or not S.get('definition_sector'))):
+ research_requested=st.button('Research project with AI',disabled=not project.strip() or mode=='Manual (research off)')
+ if research_requested:
   with st.spinner('Researching industrial classification and product routes…'):
    try:
     records,errors=collect(project.strip(),extra='industrial product classification manufacturing process production routes annual production units Oman')
     rows=register_evidence(records,errors)
-    result=ask('Identify the industrial sector, product, production unit and industrial classification for '+project.strip()+'. Return JSON with sector, product, unit, classification, routes (list of strings). Use retrieved evidence; do not invent classification codes. If several routes exist, retain the broad product and list alternatives.',rows)
+    result=ask('Identify the industrial sector, product, production unit and industrial classification for '+project.strip()+'. Return JSON with sector, product, unit, classification, feedstock (list of strings), overview (one concise paragraph covering purpose, raw materials, process and applications), routes (list of strings). Respect feedstock explicitly named in the project. Use retrieved evidence; do not invent classification codes. If several routes exist, retain the broad product and list alternatives.',rows)
     if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):raise RuntimeError('Incomplete industrial identification.')
     for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
     S['definition_classification']=result.get('classification')
     S['definition_routes']=result.get('routes',[])
+    S['definition_overview']=result.get('overview','')
+    S['definition_feedstock']=result.get('feedstock',[])
     S['definition_identified_name']=project.strip()
     S.pop('definition_recommendations',None)
    except Exception as exc:
     st.warning('Industrial identification unavailable. Retry or enter the product details manually. '+str(exc)[:200])
- with st.expander('Industrial classification and editable product details',expanded=not bool(S.get('definition_product')) and bool(project)):
+ if S.get('definition_identified_name')==project.strip() and S.get('definition_overview'):
+  st.write(S['definition_overview'])
+ with st.expander('Industrial classification and editable product details',expanded=False):
   sector=st.text_input('Industrial sector',key='definition_sector',placeholder='For example, chemicals or packaging')
   product=st.text_input('Product type',key='definition_product',placeholder='For example, green ammonia')
   unit=st.text_input('Production unit',key='definition_unit',help='Use one consistent unit, such as tonne, kg or piece.')
   if S.get('definition_identified_name')==project.strip():
    st.caption(str(S.get('definition_classification') or 'Classification not established'))
+   st.write('Feedstock: '+str(S.get('definition_feedstock',[])))
    routes=S.get('definition_routes',[])
    if isinstance(routes,list):st.write('Candidate production routes: '+', '.join(str(x) for x in routes))
  with st.expander('Optional preferences'):
@@ -372,7 +376,7 @@ if S.step==0:
  manual=mode=='Manual (research off)'
  if research_requested:
   with st.spinner('Finding comparable capacities and operating assumptions…'):
-   subject=product.strip() or project.strip()
+   subject=project.strip()
    topics=['commercial plant annual production capacity '+unit.strip(),
            'techno economic operating hours capacity utilization plant lifetime feasibility assumptions']
    with ThreadPoolExecutor(max_workers=2) as pool:
@@ -432,16 +436,26 @@ if S.step==0:
     S.setdefault('definition_ai_applied',{})[key]=S['definition_'+key]
  snapshot=S.get('definition_recommendations',{})
  suggested=snapshot.get('values',{}) if snapshot.get('signature')==signature and not manual else {}
+ if st.button('Restore AI values',disabled=not bool(suggested)):
+  for key,item in suggested.items():
+   S['definition_'+key]=int(item['value']) if key=='years' else float(item['value']*(100 if key=='utilization' else 1))
  inputs={}
- for key,(label,target,maximum) in fields.items():
+ columns=st.columns(3)
+ for index,key in enumerate(('capacity','hours','years')):
+  label,target,maximum=fields[key]
   initial=old_inputs.get(key,{}).get('value')
-  if initial is not None and key=='utilization':initial*=100
   if key=='years' and initial is not None:initial=int(initial)
-  bound=1 if key=='years' else 0.
   S.setdefault('definition_'+key,initial)
-  inputs[key]=st.number_input(label,min_value=bound,max_value=maximum,value=None,
-      format='%d' if key=='years' else '%.0f' if key=='hours' else '%.2f',
-      placeholder='Research with AI or enter a value',key='definition_'+key)
+  with columns[index]:
+   with st.container(border=True):
+    st.markdown('**'+{'capacity':'Annual Design Capacity','hours':'Annual Operating Hours','years':'Project Lifetime'}[key]+'**')
+    item=suggested.get(key,{})
+    st.metric('AI recommendation',f"{item['value']:,.2f}".rstrip('0').rstrip('.') if 'value' in item else 'Not established')
+    inputs[key]=st.number_input(label,min_value=1 if key=='years' else 0.,max_value=maximum,value=None,key='definition_'+key)
+    st.caption(target)
+ with st.expander('Production utilization assumption',expanded=False):
+  S.setdefault('definition_utilization',old_inputs.get('utilization',{}).get('value',.9)*100)
+  inputs['utilization']=st.number_input('Capacity utilization (%)',min_value=0.,max_value=100.,key='definition_utilization')
  if inputs['capacity']:
   st.caption(f"Nameplate capacity: {inputs['capacity']:,.2f}".rstrip('0').rstrip('.')+f" {unit}/year")
  st.caption('Operating hours are scheduled hours before downtime. Utilization is the share of annual nameplate capacity actually produced and already accounts for downtime and reduced throughput. Annual output equals nameplate capacity × utilization.')
@@ -458,7 +472,7 @@ if S.step==0:
     for url in dict.fromkeys(item.get('links') or [row['url'] for row in evidence(item)]):
      st.markdown(f'[Source for {label.replace(" (optional initially)","")}]({url})')
  st.caption('Enter or edit the four design values, then approve. Capacity may be left blank while researching, and is required to start the assessment.')
- if st.button('Approve project definition and continue',type='primary',disabled=not ready or not all(inputs.values())):
+ if st.button('Approve and continue',type='primary',disabled=not ready or not all(inputs.values())):
   values={**inputs,'utilization':inputs['utilization']/100}
   approved={}
   for key,value in values.items():
