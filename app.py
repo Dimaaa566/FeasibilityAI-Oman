@@ -942,6 +942,18 @@ elif S.step==4:
          'general_screening':bool(S.done.get('engineering',{}).get('selected_route')),
          'adopted':False}
   retained=resolve_draft(state,{**proposed,**seed})
+  # Resolve project-specific physical and market drivers before secondary costs.
+  if state['general_screening']:
+   base={**proposed,**seed}
+   schedule=(S.done.get('engineering',{}).get('selected_route') or {}).get('equipment_schedule',[])
+   hours=base.get('hours',{}).get('value')
+   if 'energy' in expected and hours and S.capacity>0 and schedule and all(
+       isinstance(m.get('power'),(int,float)) and m['power']>=0 and isinstance(m.get('count'),(int,float)) and m['count']>0 for m in schedule):
+    power=sum(m['power']*m['count'] for m in schedule)
+    if power>0:
+     state['calculations']['energy']={'method':'quotient','basis':'Total scheduled equipment operating load divided by nameplate hourly throughput; preliminary simultaneous operation assumption.',
+       'operands':[{'value':power,'unit':'kW','assumption':True,'basis':'Sum of scheduled equipment operating loads.'},
+                   {'value':S.capacity/hours,'unit':S.unit+'/hour','assumption':True,'basis':'Approved annual capacity divided by operating hours.'}]}
   groups=(
       ('capital',('equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share')),
       ('materials_utilities',('raw','energy','water','gas','tariff','water_price','gas_price','waste')),
@@ -953,6 +965,9 @@ elif S.step==4:
   context=f'{S.project}; {S.site}; {S.route}; {S.capacity:g} {S.unit}/year. Existing inputs {known}. Equipment: {route.get("equipment_schedule",[])!s}'[:1600]
   # Fixed scheduling order and evidence already retrieved by the investment stage.
   queue=list(groups)
+  if state['general_screening']:
+   # Calculate working capital only after operating cost drivers are known.
+   queue=[('capital',('equipment',)),groups[1],groups[2],('capital',tuple(k for k in groups[0][1] if k not in ('equipment','working_capital'))),groups[3],('capital',('working_capital',))]
   retried=set()
   import time
   deadline=time.monotonic()+45
