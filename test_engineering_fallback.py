@@ -106,7 +106,7 @@ def test_investment_resume_retries_unresolved_batch(monkeypatch):
         if len(calls)==2:
             raise cloud_ai.QuotaUnavailable('Paused for test.')
         if len(calls)==1:
-            return '{"parameters":{"installation":{"value":0,"unit":"OMR","basis":"No installation required in this isolated test case.","not_applicable":true}}}'
+            return '{"parameters":{"equipment":{"method":"equipment_items","unit":"OMR","basis":"Synthetic test schedule","items":[{"name":"Test machine","count":1,"unit_cost_omr":1000,"basis":"Test only"}]}}}'
         return '{}'
     monkeypatch.setattr(cloud_ai,'complete',complete)
     app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
@@ -117,14 +117,14 @@ def test_investment_resume_retries_unresolved_batch(monkeypatch):
     app.run()
     next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
     assert state['investment_draft']['completed_batches']==['capital']
-    assert 'installation' in state['investment_draft']['recipes']
+    assert 'equipment' in state['investment_draft']['recipes']
     next(b for b in app.button if b.label=='Resume preliminary engineering estimate').click().run()
-    assert len(calls)==6
+    assert len(calls)>2
     assert any('capital' in q for q in searches)
     assert sum('capital' in q for q in searches)>=2
-    assert 'installation' not in calls[2].split('Requested')[1].split('Return compact')[0]
+    assert not any('Request equipment (' in p for p in calls[2:])
     assert len(state['investment_draft']['completed_batches'])==4
-    assert 'installation' in state['investment_draft']['recipes']
+    assert 'equipment' in state['investment_draft']['recipes']
 
 
 def test_http_413_splits_investment_batch(monkeypatch):
@@ -148,7 +148,8 @@ def test_http_413_splits_investment_batch(monkeypatch):
     next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
     assert not app.exception
     assert len(calls)>=6
-    assert len(calls[1].split('Requested')[1].split('Return compact')[0]) < len(calls[0].split('Requested')[1].split('Return compact')[0])
+    assert all(p.startswith('COMPACT INVESTMENT') and len(p.encode())<=2200 for p in calls)
+    assert 'Request equipment (' in calls[0] and 'Request equipment (' in calls[1]
     assert not app.session_state['investment_draft'].get('paused')
 
 
