@@ -14,6 +14,15 @@ def concept(name, equipment, inputs, quality, impact, classes, mode='continuous'
 
 
 OPERATIONS = {
+    'Resin preparation': [
+        concept('Gravimetric feeding','Loss-in-weight feeder','Resin pellets and electricity','Stable mass flow','Contain pellet spills','1213321'),
+        concept('Volumetric feeding','Screw feeder','Resin pellets and electricity','Check bulk density','Collect spilled pellets','1112211')],
+    'Web forming': [
+        concept('Blown film extrusion','Extruder, annular die and air ring','Electricity and cooling air','Control bubble stability and gauge','Recover edge trim and ventilate melt zone','2223222'),
+        concept('Cast film extrusion','Flat die extruder and chill rolls','Electricity and cooling water','Uniform web gauge and clarity','Recirculate cooling water and trim','2323322')],
+    'Roll finishing': [
+        concept('Surface winding','Driven surface winder','Roll cores and electricity','Check roll tension','Guard nip points','1113211'),
+        concept('Centre winding','Torque-controlled rewinder','Roll cores and electricity','Control web stretch','Guard rotating shafts','1212311')],
     'Crushing': [
         concept('Jaw crushing','Jaw crusher and feeder','Motor and wear plates','Coarse feed reduction','Enclose dust and isolate vibration','2213212'),
         concept('Impact crushing','Impact crusher and screen','Rotor power and liners','More fines and tighter top size','Capture fine dust and recycle oversize','3233323')],
@@ -113,6 +122,12 @@ def seed(ctx):
             stages={'Crushing':OPERATIONS['Crushing'],'Mixing':OPERATIONS['Mixing'],**core,'Cooling':OPERATIONS['Cooling']}
         else:
             stages={'Water purification':OPERATIONS['Water purification'],**core}
+    elif (re.search(r'\b(films?|sheeting|flexible packaging)\b',name)
+          and re.search(r'plastic|polymer|polyethylene|polypropylene|thermoplastic|ldpe|hdpe|l(l)?dpe',name+' '+' '.join(ctx['feed']).lower())
+          and not re.search(r'laminat|biaxial|coated|thermoset',name+' '+spec)):
+        stages={stage:OPERATIONS[stage] for stage in ('Resin preparation','Web forming','Roll finishing')}
+        if re.search(r'\b(blown|cast)\b',name+' '+spec):
+            stages['Web forming']=[o for o in stages['Web forming'] if o['name'].split()[0].lower() in (name+' '+spec).split()]
     elif re.search(r'extru',name) and re.search(r'alumini?um|copper|metal|billet|brass',name):
         stages={s:OPERATIONS[s] for s in ('Billet heating','Metal forming','Quenching','Straightening and cutting')}
         if re.search(r'\bt[56]\b|artificial ag|age hardened',spec):
@@ -264,6 +279,25 @@ def design_package(ctx,selected,params,justification):
             note=('Sum of reviewed bare prices × unit counts.' if field=='price' else
                   f'Sum of operating electrical loads {total:g} kW ÷ {rate:g} {unit}/h, including reviewed auxiliaries.')
             transfer[target]=dict(value=value,unit=units,basis=note,status='Engineering estimate — user design data',links=[])
+    # Estimate missing stage loads on a saleable mass basis. A partial schedule
+    # cannot be summed as though it covered the entire line.
+    intensities={'Crushing':5,'Grinding':55,'Classification':9,'Powder recovery':6,
+                 'Resin preparation':12,'Web forming':550,'Roll finishing':18,'Packaging':4}
+    mass={'tonne':1,'t':1,'kg':.001,'tonnes':1}.get(unit.lower())
+    if mass and equipment_basis and all(row['stage'] in intensities for row in equipment_basis):
+        for row in equipment_basis:
+            if 'power' not in row:
+                intensity=intensities[row['stage']]
+                row['power']=intensity*mass*rate
+                row['basis']+=f' Screening load: {intensity} kWh/t × {mass*rate:g} t/h across this duty.'
+        if 'energy' not in transfer and not any(params.get('packages',{}).get(k,{}).get('power') is not None for k in selected):
+            total=sum(row['power'] for row in equipment_basis)
+            transfer['energy']=dict(value=total/rate,unit='kWh/'+unit,status='Engineering estimate — screening assumption',
+                basis=f'Sum of stage allowances {total:g} kW ÷ {rate:g} {unit}/h. Verify vendor loads.',links=[])
+        for field,value,note in [('gas',0.,'Electric drives and heaters, no fuel-fired drying assumed.'),
+                                 ('water',(.35 if 'Web forming' in selected else .05)*mass,'Service and cooling makeup allowance for a dry line.')]:
+            transfer.setdefault(field,dict(value=value,unit='m3/'+unit,basis=note,links=[],
+                status='Engineering estimate — screening assumption' if value else 'Hypothetical screening assumption — explicitly not applicable'))
     for key,units in [('equipment','OMR'),('maintenance','OMR/year'),('energy','kWh/'+unit),
                       ('water','m³/'+unit),('gas','m³/'+unit),('other','OMR/'+unit)]:
         value=params.get(key)
