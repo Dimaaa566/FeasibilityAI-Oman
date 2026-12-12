@@ -338,9 +338,21 @@ if S.step==0:
  if research_requested:
   with st.spinner('Researching industrial classification and product routes…'):
    try:
-    records,errors=collect(project.strip(),extra='industrial product classification manufacturing process production routes annual production units Oman')
-    rows=register_evidence(records,errors)
-    result=ask('Identify the industrial sector, product, production unit and industrial classification for '+project.strip()+'. Return JSON with sector, product, unit, classification, feedstock (list of strings), overview (one concise paragraph covering purpose, raw materials, process and applications), routes (list of strings). Respect feedstock explicitly named in the project. Use retrieved evidence; do not invent classification codes. If several routes exist, retain the broad product and list alternatives.',rows)
+    from time import monotonic
+    started=monotonic()
+    topics=['industrial product classification feedstock manufacturing routes applications',
+            'commercial plant annual production capacity',
+            'techno economic scheduled operating hours plant lifetime utilization']
+    def safe_project_search(topic):
+     try:return collect(project.strip(),extra=topic)
+     except Exception as exc:return [],[str(exc)]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+     batches=list(pool.map(safe_project_search,topics))
+    groups=[register_evidence(records,errors) for records,errors in batches]
+    project_rows=list({row['id']:row for group in groups for row in group[:5]}.values())
+    result=ask('Research '+project.strip()+'. Return JSON with sector, product, unit (base production unit without /year), classification, feedstock, overview, routes. Respect specified feedstock. Also return capacity, hours, utilization, years each as {value,unit,passage_id,basis}. Use exact numerical evidence, gross scheduled hours, annual nameplate capacity and project lifetime. Omit unsupported numbers. Overview must cover purpose, materials, process and applications. Do not invent citations.',project_rows)
+    S['definition_research_batch']=(project.strip(),groups,project_rows,result)
+    S['definition_research_seconds']=monotonic()-started
     if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):raise RuntimeError('Incomplete industrial identification.')
     for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
     S['definition_classification']=result.get('classification')
@@ -377,30 +389,19 @@ if S.step==0:
  if research_requested:
   with st.spinner('Finding comparable capacities and operating assumptions…'):
    subject=project.strip()
-   topics=['commercial plant annual production capacity '+unit.strip(),
-           'techno economic operating hours capacity utilization plant lifetime feasibility assumptions']
-   with ThreadPoolExecutor(max_workers=2) as pool:
-    def safe_collect(topic):
-     try:return collect(subject,extra=topic)
-     except Exception as exc:return [],['Design basis search failed: '+str(exc)[:200]]
-    results=list(pool.map(safe_collect,topics))
-   from location_catalog import capacity_references
-   capacity_rows,operating_rows=[register_evidence(records,errors) for records,errors in results]
-   known_rows=register_evidence(capacity_references(subject),[])
-   capacity_rows=capacity_rows+known_rows
-   selected=list({row['id']:row for row in (known_rows+capacity_rows)[:7]+operating_rows[:9]}.values())
+   batch=S.get('definition_research_batch')
+   if batch and batch[0]==project.strip():
+    capacity_rows,operating_rows=batch[1][1:]
+    selected=batch[2]
+   else:
+    capacity_rows,operating_rows=[],[]
+    selected=[]
    baseline=capacity_from_excerpt(subject,unit,capacity_rows)
    recommendations={}
    if baseline and evidence(baseline):
     recommendations['capacity']={**baseline,'status':'Published Oman comparator' if baseline['local'] else 'Published international comparator'}
    try:
-    response=hydrate_passages(ask(
-      f'For {subject} in the {sector} sector, project {project}, Oman location preference {preferred or "none"}, '
-      f'find preliminary design benchmarks for capacity ({unit}/year), scheduled hours before downtime (hours/year), effective annual output as a share of nameplate capacity (percent or fraction), '
-      'and project lifetime (years). Return a JSON object keyed by capacity, hours, utilization, years. Each value must be '
-      '{value,unit,passage_id,basis}, with basis explaining relevance and any comparator limitations. Require the number and unit in the '
-      'cited passage. Distinguish project lifetime from financing or construction duration, and effective annual output utilization from unrelated percentages. Hours must be the gross scheduled window before downtime, not net on-stream hours. '
-      'Omit unsupported fields. Do not invent numbers, references or links.',selected),selected)
+    response=hydrate_passages(batch[3],selected) if batch and batch[0]==project.strip() else {}
    except Exception as exc:
     S['design_basis_error']=str(exc)[:300]
     response={}
@@ -436,6 +437,8 @@ if S.step==0:
     S.setdefault('definition_ai_applied',{})[key]=S['definition_'+key]
  snapshot=S.get('definition_recommendations',{})
  suggested=snapshot.get('values',{}) if snapshot.get('signature')==signature and not manual else {}
+ if S.get('definition_identified_name')==project.strip() and S.get('definition_research_seconds') is not None:
+  st.caption(f"Research and AI response: {S['definition_research_seconds']:.1f} seconds")
  if st.button('Restore AI values',disabled=not bool(suggested)):
   for key,item in suggested.items():
    S['definition_'+key]=int(item['value']) if key=='years' else float(item['value']*(100 if key=='utilization' else 1))
