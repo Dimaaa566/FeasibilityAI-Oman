@@ -52,18 +52,27 @@ def search_relevance(query, title, excerpt):
 def _web(q):
     """Use free DDGS providers; return first usable result set with bounded fallback."""
     from ddgs import DDGS
+    def provider(backend):
+        rows = list(DDGS(timeout=5).text(q, max_results=8, backend=backend))
+        return [{'title': x.get('title', ''), 'url': x.get('href', ''),
+                 'text': x.get('body', ''), 'kind': 'Search excerpt'} for x in rows
+                if x.get('href') and x.get('body') and
+                search_relevance(q, x.get('title') or '', x['body'])]
     errors = []
-    for backend in ('duckduckgo', 'brave', 'bing'):
-        try:
-            rows = list(DDGS(timeout=6).text(q, max_results=8, backend=backend))
-            good = [{'title': x.get('title', ''), 'url': x.get('href', ''),
-                     'text': x.get('body', ''), 'kind': 'Search excerpt'} for x in rows
-                    if x.get('href') and x.get('body') and
-                    search_relevance(q, x.get('title') or '', x['body'])]
-            if good:
-                return good
-        except Exception as exc:
-            errors.append(str(exc))
+    pool = ThreadPoolExecutor(max_workers=3)
+    futures = [pool.submit(provider, backend) for backend in ('duckduckgo','brave','bing')]
+    try:
+        for future in as_completed(futures, timeout=8):
+            try:
+                good = future.result()
+                if good:
+                    return good
+            except Exception as exc:
+                errors.append(str(exc))
+    except TimeoutError:
+        errors.append('Search provider deadline reached')
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     raise RuntimeError('; '.join(errors) or 'No search results returned')
 
 class OfficialPage(HTMLParser):
@@ -281,10 +290,10 @@ def _queries(project, extra):
                 f'{project} Oman trade statistics EU GCC product price per tonne']
     if extra.lower().startswith('commercial plant annual production capacity'):
         product=' '.join(re.findall(r'[\w-]+',project)[:8])
-        return [f'{product} Oman tonnes per year production capacity',
+        return [f'{product} Oman annual production capacity',
                 f'{product} Oman annual capacity site:opaz.gov.om',
-                f'{product} Oman tonnes annually site:fm.gov.om',
-                f'{product} tonnes per year announced industrial facility']
+                f'{product} Oman annual production site:fm.gov.om',
+                f'{product} annual output announced industrial facility']
     return [q, f'{project} Oman {extra} site:investoman.om OR site:opaz.gov.om OR site:madayn.om', f'{project} {extra} techno-economic assessment']
 
 def _collect(project, extra='', deep=False):
