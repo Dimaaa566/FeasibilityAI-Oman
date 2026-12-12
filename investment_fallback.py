@@ -34,6 +34,9 @@ def fallback_costs(product, unit, route, location, basis, references, validate):
     elif profile == 'brick':
         nominal, cost, feed, power, water, gas = 100000, 1.9e6, 9, 95, .18, 83
         proxy = 'clay extrusion, drying and kiln firing'
+    elif 'Grinding' in route.get('process_blocks',[]) and 'Classification' in route['process_blocks']:
+        nominal, cost, feed, power, water, gas = 100000, 2.5e6, 8, 75, .05, 0
+        proxy = 'dry mineral milling and classification'
     elif re.search(r'alumini?um', identity):
         nominal, cost, feed, power, water, gas = 20000, 7e6, 1000, 650, .55, 35
         proxy = 'metal extrusion and thermal finishing'
@@ -76,11 +79,11 @@ def fallback_costs(product, unit, route, location, basis, references, validate):
 
     schedule = route.get('equipment_schedule') or []
     loads = [(row.get('count'), row.get('power')) for row in schedule]
-    scheduled_power = (sum(count * kw for count, kw in loads)
+    scheduled_power = (sum(kw for count, kw in loads)
                        if loads and all(type(count) in (float, int) and type(kw) in (float, int)
                                         and math.isfinite(count) and math.isfinite(kw)
                                         and count > 0 and kw >= 0 for count, kw in loads) else 0)
-    if scheduled_power:
+    if scheduled_power and route.get('assumptions',{}).get('complete_power'):
         put('energy', scheduled_power / output_rate,
             f'{scheduled_power:,.2f} kW summed from the approved equipment schedule ÷ {output_rate:,.4g} {unit}/h. Assumes concurrent operation.')
     put('energy', power * tonnes, f'{mass_note}Assumed {power:g} kWh/t for {proxy}.')
