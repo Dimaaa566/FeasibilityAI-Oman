@@ -1,11 +1,15 @@
 """Live process discovery, bounded per-stage search and evidence checks."""
 import json
+import logging
+from engineering_screen import limits, feasible, preferred, route_error
+log=logging.getLogger('feasibility.engineering')
 import re
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 from process_design import seed, rank, score, metrics, concept
 from evidence_costs import NUMBER, normalize_observation
 from research import collect
+from industry_sources import archived
 
 BAD=re.compile(r'\b(?:none|unknown|unspecified|tbd|n/a|not available|not provided|additives?|reagents?|binders?|feedstock|raw materials?)\b',re.I)
 ACTION=re.compile(r'\b(?:[\w-]+(?:ing|ation|lysis|sion|ization|isation|forming)|mill|furnace|reactor|kiln|press|extruder|dryer|separator|filter|crusher|pump|sieve|column|cooler|condenser|tank|centrifuge|sorter|compressor|oven|mixer|cell|membrane|exchange|osmosis|adsorption|absorption|synthesis|casting|smelter|cyclone|sinter|flotation|roaster|flaker|grinder|distiller|expeller|evaporator|classifier|electroly[sz]er|crystallizer)\b',re.I)
@@ -33,8 +37,24 @@ def supported(name,rows):
         text=token(r['title']+' '+r['text'])
         if any(' '+alias+' ' in ' '+text+' ' or ' '+alias+'s ' in ' '+text+' ' for alias in aliases):
             hits.append(r)
-    installed=next((r for r in hits if r.get('kind','').startswith('Industrial installation')),None)
-    return installed or next((r for r in hits if 'commercial' in r['text'].lower()),hits[0] if hits else None)
+    return max(hits,key=lambda r: bool(commercial(name,r)),default=None)
+
+
+def commercial(name,row):
+    kind=row.get('kind','')
+    for sentence in re.split(r'(?<=[.!?;])\s+',row['title']+'. '+row['text']):
+        text=token(sentence)
+        if re.search(r'\b(?:not|no|unproven|pilot|could|future|potential|proposed|lab|laboratory|simulation|non commercial)\b',text):
+            continue
+        alias=re.sub(r' (mill|press|crush)ing$',lambda m:' '+m[1]+('er' if m[1]=='crush' else ''),token(name))
+        if not any(' '+key+' ' in ' '+text+' ' for key in (token(name),alias)):
+            continue
+        if kind.startswith('Industrial installation') and re.search(r'\b(?:installation|commissioned|operating|installed|production line)\b',text):
+            return 'Commercial installation · supplier report'
+        if kind.startswith(('Crossref','Open access','US DOE','Official page','Manufacturer','Industrial installation')) and re.search(
+                r'\b(?:commercially available|commercial plant|industrial scale operation|commercial production|installed at)\b',text):
+            return 'Commercial use reported · '+kind
+    return ''
 
 
 def candidates(payload,ctx):
@@ -75,7 +95,10 @@ def candidates(payload,ctx):
 
 def query(subject,topic):
     try:
-        return collect(subject,extra='engineering stage '+topic)
+        records,errors=collect(subject,extra='engineering stage '+topic)
+        if topic.startswith('commercial production'):
+            records=[*archived(subject.strip()),*records]
+        return records,errors
     except Exception as exc:
         return [],[type(exc).__name__]
 
@@ -132,15 +155,15 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
         try:
             proposed=candidates(ask(prompt,rows[:16]),ctx) if rows else {}
             if proposed:mode='AI stage review · screening estimates retained where evidence is limited'
-        except (ValueError,TypeError,RuntimeError):
-            pass
+        except (ValueError,TypeError,RuntimeError) as exc:
+            log.warning('discovery failed cause=%s',failure(exc))
     # The review searches are independent. Do not read Streamlit state from worker threads.
     duties={**initial,**proposed}
     if not duties:
         return dict(stages={},mode=mode,sources=rows[:6])
     def lookup(pair):
         stage,opts=pair
-        return query(ctx['product'],stage+' '+' '.join(o['name'] for o in opts[:2])+' commercial equipment energy cost')
+        return query(ctx['product'],stage+' '+' '.join(o['name'] for o in opts[:2])+' commercial equipment manufacturer installed production line')
     with ThreadPoolExecutor(max_workers=min(6,len(duties))) as pool:
         batches=list(pool.map(lookup,duties.items()))
     evidence={}
@@ -154,8 +177,8 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
             for stage,options in reviewed.items():
                 if stage in duties:
                     proposed.setdefault(stage,[]).extend(options)
-        except (ValueError,RuntimeError,TypeError):
-            pass
+        except (ValueError,RuntimeError,TypeError) as exc:
+            log.warning('stage review failed cause=%s',failure(exc))
     result={}
     order=list(initial) if initial else list(proposed)
     if initial:
@@ -190,23 +213,15 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
                 option['excerpt']=proof['title']+' · '+proof['text'][:650]
                 option['source_kind']=proof.get('kind','Public excerpt')
                 if option['trl']=='Industrial design candidate':
-                    option['trl']='Reported process · commercial scale unconfirmed'
-                    if proof.get('kind','').startswith('Industrial installation'):
-                        option['trl']='Commercial installation · supplier report'
-                    for sentence in re.split(r'(?<=[.!?])\s+',proof['text']):
-                        if token(option['name']) in token(sentence) and re.search(
-                            r'\b(?:commercially available|commercial plant|industrial scale|commercial production)\b',sentence,re.I
-                        ) and not re.search(r'\b(?:not|unproven|pilot|could|future|potential)\b',sentence,re.I):
-                            option['trl']='Commercial use reported'
-                            option['excerpt']=sentence
-                            break
+                    option['trl']=commercial(option['name'],proof) or 'Reported process · commercial scale unconfirmed'
+                limits(option,proof['text'],ctx)
             choices.append(option)
             used.add(key)
         if choices:
             result[stage]=choices
     matched={v.get('passage') for opts in result.values() for v in opts}
     cited=[r for group in evidence.values() for r in group if r['id'] in matched]
-    sources=list({r['id']:r for r in cited+relevant_rows+rows[:6]}.values())
+    sources=list({r['id']:r for r in cited+relevant_rows+rows}.values())
     sources.sort(key=lambda r:r['id'] not in matched)
     return dict(stages=rank(result,ctx),mode=mode,sources=sources[:16],
                 unresolved=[s for s in order if s not in result])
@@ -216,44 +231,160 @@ def paths(stages,ctx):
     """Compare whole routes, changing one operation at a time to isolate effects."""
     if not stages:
         return []
-    baseline={k:v[0] for k,v in stages.items()}
+    stages=feasible(stages,ctx)
+    if not stages:
+        return []
+    baseline=preferred(stages,ctx)
     routes=[('Preferred combination',baseline)]
     for stage,options in stages.items():
-        for other in options[1:]:
+        for other in options:
+            if other==baseline[stage]:continue
             routes.append((stage+' · '+other['name'],{**baseline,stage:other}))
     return [{'Route':name,'Score / 10':round(mean_score(selected,ctx),2),
              'Technologies':' → '.join(x['name'] for x in selected.values())}
-            for name,selected in routes]
+            for name,selected in routes if not route_error(selected,ctx)]
 
 
 def mean_score(selected,ctx):
     return sum(score(x,ctx) for x in selected.values())/len(selected)
 
 
+def failure(exc):
+    # Never log provider bodies, prompts or exception strings.
+    status=re.search(r'HTTP (\d{3})',str(exc))
+    if status:
+        return {'401':'authentication','403':'access_denied','429':'rate_limit',
+                '413':'request_too_large'}.get(status[1],'http_'+status[1])
+    for marker,label in [('quota','rate_limit'),('not configured','missing_credentials'),
+                         ('network','network'),('invalid completion','completion_envelope'),
+                         ('model','model_unavailable')]:
+        if marker in str(exc).lower():
+            return label
+    return 'json_parse' if isinstance(exc,ValueError) else 'provider_error'
+
+
+def validate(response,groups,ctx):
+    if not isinstance(response,dict) or not isinstance(response.get('selections'),dict):
+        return {},'selection_schema'
+    choices={token(str(k)):v for k,v in response['selections'].items()}
+    if len(choices)!=len(groups):
+        return {},'stage_count'
+    selected={}
+    for i,(stage,opts) in enumerate(groups.items(),1):
+        value=choices.get(f's{i}',choices.get(token(stage)))
+        if isinstance(value,dict):
+            value=value.get('technology') or value.get('name')
+        matches=[o for j,o in enumerate(opts,1) if isinstance(value,str) and
+                 token(value) in (f's{i}t{j}',token(o['name']))]
+        if len(matches)!=1:
+            return {},f'invalid_option_S{i}'
+        selected[stage]=matches[0]
+    if route_error(selected,ctx):
+        return {},'interface_conflict'
+    for i,(stage,opts) in enumerate(groups.items(),1):
+        if metrics(selected[stage],ctx)['Maturity']<9 and any(
+            metrics(o,ctx)['Maturity']>=9 and not route_error({**selected,stage:o},ctx) for o in opts):
+            return {},f'maturity_S{i}'
+    return selected,''
+
+
+def explanation(selected,groups,ctx):
+    parts=[f"{ctx['product']} · {ctx['capacity']/ctx['hours']:g} {ctx['unit']}/h."]
+    for stage,o in selected.items():
+        other=next((v for v in groups[stage] if v!=o),None)
+        comparison=''
+        if other:
+            mine,theirs=metrics(o,ctx),metrics(other,ctx)
+            advantage=max(mine,key=lambda k:mine[k]-theirs[k])
+            comparison=f" versus {other['name']} ({other['quality']})"
+            if mine[advantage]>theirs[advantage]:
+                comparison+=f" · stronger screening result for {advantage.lower()}"
+        elif len(groups[stage])==1:
+            comparison=' · only screened option'
+        parts.append(f"{stage} — {o['name']}: {o['quality']}{comparison}.")
+    return ' '.join(parts)
+
+
+def supported_numbers(reason,ctx):
+    """Keep approved nameplate quantities with their units, not coincidental digits."""
+    from design_units import canonical_unit
+    text=reason.casefold()
+    for field in ('project','product','specification'):
+        if ctx.get(field):
+            text=text.replace(ctx[field].casefold(),'')
+    for match in re.finditer(r'(?<!\w)(\d[\d,]*(?:\.\d+)?)\s*([a-z³%]+)(?:\s*(?:/|per )\s*([a-z]+))?',text):
+        value=float(match[1].replace(',',''))
+        unit=canonical_unit(match[2])
+        period=match[3]
+        if unit in ('hours','h','hr') and value==ctx['hours'] and period in ('year','yr',None):
+            continue
+        if unit!=canonical_unit(ctx['unit']):
+            return False
+        if period in ('hour','h','hr') and value==ctx['capacity']/ctx['hours']:
+            continue
+        if period not in ('year','yr','y',None) or value!=ctx['capacity']:
+            return False
+    return True
+
+
 def suggest(ctx,study,ask):
-    stages=study['stages']
-    result={k:v[0]['name'] for k,v in stages.items()}
-    reason='Weighted engineering ranking. '+ ' '.join(
-        f"{k}: {v[0]['quality']}." for k,v in stages.items())
-    if not study['sources']:
-        return result,reason,False
-    choices={k:[{'name':o['name'],'quality':o['quality'],'scale':o['scale'],'score':score(o,ctx),
-                 'status':o['trl']} for o in opts] for k,opts in stages.items()}
-    prompt=('Select one coherent commercial process route for '+json.dumps(ctx,ensure_ascii=False)+
-            ' using only these stage options: '+json.dumps(choices,ensure_ascii=False)+
-            '. Return {selections:{stage:exact technology name},reason:two concise sentences}. '
-            'Match product quality, nameplate rate, stage compatibility and market. Prioritize proven operation. '
-            'Explain the decisive engineering tradeoff. No new quantities or unsupported claims.')
-    try:
-        response=ask(prompt,study['sources'])
-        selection=response.get('selections')
-        why=clean(response.get('reason'))
-        if not isinstance(selection,dict) or not why or re.search(r'\d+\s*(?:%|kwh|omr|usd|tonnes?)',why,re.I):
-            return result,reason,False
-        for k,opts in stages.items():
-            option=next((o for o in opts if o['name']==selection.get(k)),None)
-            if not option or metrics(opts[0],ctx)['Maturity']>=9>metrics(option,ctx)['Maturity']:
-                return result,reason,False
-        return {k:selection[k] for k in stages},why,True
-    except (RuntimeError,TypeError,ValueError):
-        return result,reason,False
+    groups=feasible(study['stages'],ctx)
+    if not groups:
+        log.warning('recommendation blocked cause=no_compatible_route')
+        return {},'No compatible route remains. Review specifications and process interfaces.',False
+    best=preferred(groups,ctx)
+    rows=[{**r,'text':r['text'][:330]} for r in study['sources'][:10] if r.get('text')]
+    cause='missing_evidence'
+    if study.get('unresolved'):
+        log.warning('recommendation blocked cause=incomplete_duties')
+        return {},'Research did not resolve every proposed duty. Review the missing stages.',False
+    if rows:
+        options={}
+        for i,(stage,opts) in enumerate(groups.items(),1):
+            options[f'S{i}']={'stage':stage,'options':[
+                dict(id=f'S{i}T{j}',**{k:o[k] for k in ('name','equipment','quality','resource','scale','trl',
+                     'max_rate','min_d97','rating','duty','passage','warning') if o.get(k)},score=score(o,ctx))
+                for j,o in enumerate(opts,1)]}
+        incompatible=[]
+        for (a,left),(b,right) in zip(groups.items(),list(groups.items())[1:]):
+            for x in left:
+                for y in right:
+                    if route_error({a:x,b:y},ctx):
+                        incompatible.append([x['name'],y['name']])
+        prompt=('Select one coherent commercial process route for '+json.dumps(ctx,ensure_ascii=False)+
+            '. Screen each technology BEFORE scores. Reject insufficient nameplate throughput, grade, '
+            'operating or utility conflicts and incompatible discharge/feed, temperature, purity and phase. '
+            'Check parallel feeds separately. Prefer proven commercial operation. Unknown ratings require supplier checks. '
+            'If impossible return {"infeasible":true}. Otherwise return JSON {"selections":{"S1":"S1T1"},'
+            '"reason":"concise project-specific comparison for each duty"}. Use exactly one listed ID per stage. '
+            'No invented facts, numbers or sources. Forbidden pairs: '+json.dumps(incompatible)+'. Options: '+json.dumps(options,ensure_ascii=False,separators=(',',':')))
+        for attempt in (1,2):
+            try:
+                answer=ask(prompt,rows)
+            except (RuntimeError,TypeError,ValueError) as exc:
+                cause=failure(exc)
+                if cause not in ('json_parse','completion_envelope'):
+                    break
+            else:
+                if isinstance(answer,dict) and answer.get('infeasible') is True:
+                    log.warning('recommendation blocked cause=model_infeasible')
+                    return {},'AI identified an unresolved technical conflict. Review the route manually.',False
+                selected,cause=validate(answer,groups,ctx)
+                if selected:
+                    reason=answer.get('reason')
+                    if isinstance(reason,dict):
+                        reason=' '.join(v for v in reason.values() if isinstance(v,str))
+                    if isinstance(reason,str):
+                        reason=' '.join(reason.split())
+                        if len(reason)<12 or not supported_numbers(reason,ctx):
+                            reason=''
+                    else:
+                        reason=''
+                    log.warning('recommendation validated attempt=%d stages=%d evidence=%d rationale=%s',
+                                attempt,len(groups),len(rows),'model' if reason else 'matrix')
+                    return ({s:o['name'] for s,o in selected.items()},
+                            (reason[:650]+' ' if reason else '')+explanation(selected,groups,ctx),True)
+            log.warning('recommendation rejected cause=%s attempt=%d',cause,attempt)
+            prompt+=' Correct the previous error ('+cause+'). Return a complete JSON object using the supplied IDs.'
+    log.warning('recommendation fallback cause=%s stages=%d evidence=%d',cause,len(groups),len(rows))
+    return {s:o['name'] for s,o in best.items()},explanation(best,groups,ctx),False

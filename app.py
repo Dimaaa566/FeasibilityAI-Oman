@@ -275,7 +275,7 @@ def show(m):
 def reset_downstream():
  S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.1')
 st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
  st.header('Assessment progress')

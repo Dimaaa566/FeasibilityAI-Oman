@@ -1,10 +1,12 @@
 """Streamlit Step 4. Keep speculative choices separate from the approved line."""
 import json
+import logging
 from hashlib import sha256
 from urllib.parse import urlsplit
 import pandas as pd
 import streamlit as st
 
+from engineering_screen import route_error,conflict
 from engineering_research import discover, paths, suggest, ACTION, BAD
 from process_design import (matrix, metrics, WEIGHTS, design_context, design_package,
                             profile_for, concept)
@@ -26,7 +28,7 @@ def invalidate(state):
     state['manual_inputs']={}
 
 
-def controls(ctx,key,previous,selected):
+def controls(ctx,key,previous,selected,ratings):
     profile=profile_for(ctx['product']) or profile_for(ctx['project'])
     unit=ctx['unit']
     params={}
@@ -46,7 +48,7 @@ def controls(ctx,key,previous,selected):
             for field,label in [('duty',f'Design duty ({unit}/h)'),('rating',f'Unit rating ({unit}/h)'),
                                 ('power','Operating load per unit (kW)'),('price','Bare price per unit (OMR)')]:
                 value=st.number_input(label,min_value=0. if field=='power' else .00001,format='%.5f',
-                        value=previous.get('packages',{}).get(stage,{}).get(field),key=f'{key}_{i}_{field}')
+                        value=ratings.get((stage,option['name']),{}).get(field,previous.get('packages',{}).get(stage,{}).get(field)),key=f'{key}_{i}_{field}')
                 if value is not None:data[field]=value
             params['packages'][stage]=data
         for field,label in [('price','Prices cover all equipment without overlap'),('power','Power covers the full line including auxiliaries')]:
@@ -137,9 +139,16 @@ def render(state,ask,register,go):
     if not stages:
         st.warning('No supported process sequence was identified. Refine the specification, retry research or enter the process manually.')
         return
+    st.caption('Preliminary screening only. Confirm outstanding capacity, grade, utilities and stream conditions with suppliers before procurement.')
     prefix=key+signature(stages)
+    # Widget keys are route-specific. Retain supplier ratings by duty and technology
+    # for the next suggestion without modifying the cached study or price transfers.
+    ratings=state.setdefault(prefix+'_ratings',{})
+    def rated(stage,o):
+        return {**o,**ratings.get((stage,o['name']),{})}
+    screened={s:[rated(s,o) for o in opts] for s,opts in stages.items()}
     with st.expander('Compare process routes and scoring assumptions'):
-        st.dataframe(pd.DataFrame(paths(stages,ctx)),hide_index=True,width='stretch')
+        st.dataframe(pd.DataFrame(paths(screened,ctx)),hide_index=True,width='stretch')
         st.caption('Each alternative changes one duty at constant output. The route score averages stage scores. Confirm interface compatibility before approval.')
         st.write('Weights · '+' · '.join(f'{k} {v}%' for k,v in WEIGHTS.items()))
         st.caption('Scores use weighted criterion points divided by 100. Higher is better. Same-duty capital and operating burdens are relative screening estimates. Complexity reflects components and controls. Operating burden averages energy and service effort. Each can shift one class with feed, duty or supplier scope. These indices cannot be booked as OMR.')
@@ -149,7 +158,14 @@ def render(state,ask,register,go):
             st.markdown(f"[{row['title']}]({row['url']})")
     if st.button('Suggest using AI',type='primary',disabled=bool(state.get('manual'))):
         with st.spinner('Checking route compatibility and commercial readiness…'):
-            advice=suggest(ctx,study,ask)
+            before=dict(state.get('ai_usage',{}))
+            try:
+                advice=suggest(ctx,{**study,"stages":screened},ask)
+            finally:
+                counts=state.get('ai_usage',{})
+                logging.getLogger('feasibility.engineering').warning(
+                    'recommendation provider requests=%d cache_hits=%d rate_limits=%d',
+                    *(counts.get(k,0)-before.get(k,0) for k in ('http_requests','cache_hits','rate_limits')))
         state[key+'_advice']=advice
         for stage,value in advice[0].items():
             state[prefix+stage]=value
@@ -165,23 +181,32 @@ def render(state,ask,register,go):
             selected[stage]=o
             st.caption(f"{matrix(o,ctx)['Score / 10']:.2f}/10 · {o['trl']} · {o['quality']}")
             with st.expander('Technology comparison · '+stage):
-                st.dataframe(pd.DataFrame([matrix(v,ctx) for v in options]),hide_index=True,width='stretch')
+                st.dataframe(pd.DataFrame([dict(matrix(v,ctx),Screening=conflict(rated(stage,v),ctx) or 'Provisional') for v in options]),hide_index=True,width='stretch')
                 st.dataframe(pd.DataFrame([{'Technology':v['name'],**metrics(v,ctx)} for v in options]),hide_index=True,width='stretch')
                 if len(options)==1:
                     st.caption('One applicable mechanism retained. No equivalent alternative was substantiated.')
                 references(options)
             acknowledged.append(st.checkbox('Approve '+stage,value=prior==name and saved.get('context')==ctx,key=prefix+stage+name+'_accept'))
     choices={s:o['name'] for s,o in selected.items()}
-    if advice and advice[0]!=choices:
+    if advice and not advice[0]:
+        st.warning(advice[1])
+    elif advice and advice[0]!=choices:
         st.caption('Manual changes supersede the previous suggestion.')
-    if advice and advice[0]==choices:
-        reason=advice[1]
-        st.info(('AI recommendation · ' if advice[2] else 'AI recommendation unavailable. Engineering ranking applied · ')+reason)
-    else:
-        reason='Reviewed selection. '+' '.join(f"{s}: {o['quality']}." for s,o in selected.items())
     selected_key=prefix+signature(choices)
     prev=saved.get('assumptions',{}) if saved.get('stage_technologies')==choices and saved.get('context')==ctx else {}
-    params=controls(ctx,selected_key,prev,selected)
+    params=controls(ctx,selected_key,prev,selected,ratings)
+    for stage,data in params['packages'].items():
+        if data.get('rating'):
+            ratings[stage,choices[stage]]={k:data[k] for k in ('rating','duty') if k in data}
+        else:
+            ratings.pop((stage,choices[stage]),None)
+    issue=route_error({s:rated(s,o) for s,o in selected.items()},ctx)
+    reason='Reviewed selection. '+' '.join(f"{s}: {o['quality']}." for s,o in selected.items())
+    if issue:
+        st.error(issue)
+    elif advice and advice[0]==choices:
+        reason=advice[1]
+        st.info(('AI recommendation · ' if advice[2] else 'Engineering ranking fallback · AI unavailable · ')+reason)
     route=design_package(ctx,selected,params,reason)
     st.subheader('Process and equipment')
     st.dataframe(pd.DataFrame(route['stage_table']),hide_index=True,width='stretch')
@@ -204,12 +229,12 @@ def render(state,ask,register,go):
             st.dataframe(pd.DataFrame(route['installed_packages']),hide_index=True,width='stretch')
         for field,v in route['engineering_transfer'].items():
             st.write(f"{field.title()} · {v['value']:,.4f} {v['unit']} · {v['basis']}")
-    if st.button('Approve engineering assessment',type='primary',disabled=not all(acknowledged)):
+    if st.button('Approve engineering assessment',type='primary',disabled=bool(issue) or not all(acknowledged)):
         if route!=saved:invalidate(state)
         state.route=route['name']
         state.route_supported=all(o.get('sources') and metrics(o,ctx)['Maturity']>=9 for o in selected.values())
         state.done['engineering']={'selected_route':route,'stages':stages,'research':study['sources']}
         saved=route
-    if saved==route and all(acknowledged):
+    if not issue and saved==route and all(acknowledged):
         st.success('Engineering basis saved for Investment Estimation.')
         if st.button('Continue to Investment Estimation'):go(4)

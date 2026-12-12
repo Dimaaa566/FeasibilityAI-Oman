@@ -174,7 +174,14 @@ def matrix(option,ctx):
 
 
 def rank(stages,ctx):
-    return {stage:sorted(opts,key=lambda o:(metrics(o,ctx)['Maturity']>=9,score(o,ctx)),reverse=True)
+    from engineering_screen import feasible,preferred
+    groups=feasible(stages,ctx)
+    best=preferred(groups,ctx)
+    def priority(stage,o):
+        if o not in groups.get(stage,[]):
+            return (False,False,False,0)
+        return (True,o==best[stage],metrics(o,ctx)['Maturity']>=9,score(o,ctx))
+    return {stage:sorted(opts,key=lambda o:priority(stage,o),reverse=True)
             for stage,opts in stages.items()}
 
 
