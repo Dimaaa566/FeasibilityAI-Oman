@@ -125,3 +125,28 @@ def test_investment_resume_retries_unresolved_batch(monkeypatch):
     assert 'installation' not in calls[2].split('Requested')[1].split('Return compact')[0]
     assert len(state['investment_draft']['completed_batches'])==4
     assert 'installation' in state['investment_draft']['recipes']
+
+
+def test_http_413_splits_investment_batch(monkeypatch):
+    import cloud_ai
+    import research
+    from streamlit.testing.v1 import AppTest
+    from pathlib import Path
+    calls=[]
+    monkeypatch.setattr(research,'collect',lambda project,extra='':([],[]))
+    def complete(prompt,json_mode=False):
+        calls.append(prompt)
+        if len(calls)==1:
+            raise cloud_ai.RequestTooLarge('HTTP 413')
+        return '{}'
+    monkeypatch.setattr(cloud_ai,'complete',complete)
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
+    for k,v in dict(step=4,project='Adaptive batch test',capacity=1000,unit='tonne',
+                    site='Test location',route='Test route',done={'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}).items():
+        app.session_state[k]=v
+    app.run()
+    next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
+    assert not app.exception
+    assert len(calls)>=6
+    assert len(calls[1].split('Requested')[1].split('Return compact')[0]) < len(calls[0].split('Requested')[1].split('Return compact')[0])
+    assert not app.session_state['investment_draft'].get('paused')
