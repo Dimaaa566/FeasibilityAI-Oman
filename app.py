@@ -12,7 +12,8 @@ from evidence_selection import COSTS, relevant, hydrate_passages
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
 from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable
 from cache_store import cached
-from design_research import design_observation, restore_snapshot
+from design_research import design_observation, restore_snapshot, operating_evidence
+from identification import identify, name_parts, project_evidence, compatible_passages, log
 st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
 S=st.session_state
 steps=['Project definition','Market screening','Location optimization','Engineering assessment','Investment estimation','Economic assessment','Market economic comparison','Sensitivity & risk','Final decision']
@@ -351,30 +352,47 @@ if S.step==0:
     topics=['industrial product classification feedstock manufacturing routes applications',
             'commercial plant annual production capacity',
             'techno economic scheduled operating hours plant lifetime utilization']
+    query,feed,_=name_parts(project.strip())
     def safe_project_search(topic):
-     try:return collect(project.strip(),extra=topic)
+     try:return collect(query if feed and topic==topics[1] else project.strip(),extra=topic)
      except Exception as exc:return [],[str(exc)]
     cache_key=' '.join(project.casefold().split())
-    snapshot=cached('completed_project_v711',cache_key,lambda:None)
+    snapshot=cached('completed_project_v711_recovery',cache_key,lambda:None)
     if snapshot:
      groups,result=restore_snapshot(snapshot,register_evidence)
-     project_rows=list({row['id']:row for group in groups for row in group[:5]}.values())
+     project_rows=project_evidence(project,groups)
     else:
      with ThreadPoolExecutor(max_workers=3) as pool:
       batches=list(pool.map(safe_project_search,topics))
      groups=[register_evidence(records,errors) for records,errors in batches]
-     project_rows=list({row['id']:row for group in groups for row in group[:5]}.values())
-     result=ask('Research '+project.strip()+'. Return JSON with sector, product, unit (base production unit without /year), classification, feedstock, overview, routes. Respect specified feedstock. Also return capacity, hours, utilization, years each as {value,unit,passage_id,basis}. Use exact numerical evidence, gross scheduled hours, annual nameplate capacity and project lifetime. Omit unsupported numbers. Prefer government, academic and producer sources. Use a two-sentence overview. Overview must cover purpose, materials, process and applications. Do not invent citations.',project_rows)
+     project_rows=project_evidence(project,groups)
+     log.warning('project search rows=%s errors=%s', [len(g) for g in groups], [len(e) for _,e in batches])
+     def request_identity(prompt,rows):
+      before=dict(S.get('ai_usage',{}))
+      try:
+       if rows:return ask(prompt,rows)
+       return parse_object(complete('Classify the name only without numerical evidence. '+prompt,json_mode=True))
+      finally:
+       counts=S.get('ai_usage',{})
+       log.warning('identity provider requests=%d cache_hits=%d rate_limits=%d',*(counts.get(k,0)-before.get(k,0) for k in ('http_requests','cache_hits','rate_limits')))
+     previous={k:S.get('definition_'+k) for k in ('sector','product','unit')}
+     result=identify(project.strip(),project_rows,request_identity,previous)
+     if result['product'].casefold()!=query.casefold() and 'product' not in result.get('inferred_defaults',[]):
+      try:
+       records,errors=collect(result['product'],extra=topics[1])
+       groups[1]+=register_evidence(records,errors)
+       project_rows=list({r['id']:r for r in project_rows+groups[1][:5]}.values())
+      except Exception as exc:
+       log.warning('normalized capacity search error=%s',type(exc).__name__)
     for field in ('capacity','hours','years','utilization'):
      if isinstance(result.get(field),dict):
       result[field]={k:result[field].get(k) for k in ('value','unit','basis','passage_id')}
     S['definition_research_batch']=(project.strip(),groups,project_rows,result)
     S['definition_research_seconds']=monotonic()-started
-    if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):
-     if all(S.get('definition_'+k) for k in ('sector','product','unit')):
-      result={**result,**{k:S['definition_'+k] for k in ('sector','product','unit')}}
-     else:raise RuntimeError('Incomplete industrial identification.')
+    if not project_rows:
+     st.warning('No public excerpts were retrieved. Numerical project evidence is unavailable.')
     for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
+    S['definition_provisional']=bool(result.get('provisional'))
     S['definition_classification']=result.get('classification')
     S['definition_routes']=result.get('routes',[])
     overview=result.get('overview')
@@ -388,9 +406,12 @@ if S.step==0:
     S.pop('definition_recommendations',None)
    except Exception as exc:
     research_requested=False
-    st.warning('Industrial identification unavailable. Retry or enter the product details manually. '+str(exc)[:200])
+    log.warning('project identification failed error=%s',type(exc).__name__)
+    st.warning('Research could not finish. Retry to refresh the public sources.')
  if S.get('definition_identified_name')==project.strip() and S.get('definition_overview'):
   st.write(S['definition_overview'])
+  if S.get('definition_provisional'):
+   st.warning('Provisional identification. Check the inferred product, process and production unit before approval.')
  with st.expander('Industrial classification and editable product details',expanded=False):
   sector=st.text_input('Industrial sector',key='definition_sector',placeholder='For example, chemicals or packaging')
   product=st.text_input('Product type',key='definition_product',placeholder='For example, green ammonia')
@@ -422,8 +443,9 @@ if S.step==0:
    else:
     capacity_rows,operating_rows=[],[]
     selected=[]
-   baseline=capacity_from_excerpt(product.strip() or subject,unit,list({row["id"]:row for row in capacity_rows+selected+operating_rows}.values()))
-   recommendations={}
+   eligible=compatible_passages(subject,list({r['id']:r for r in capacity_rows+selected+operating_rows}.values()))
+   baseline=capacity_from_excerpt(product.strip() or subject,unit,eligible)
+   recommendations=operating_evidence(product,eligible)
    if baseline and evidence(baseline):
     recommendations['capacity']={**baseline,'status':'Published Oman comparator' if baseline['local'] else 'Published international comparator'}
    try:
@@ -436,7 +458,7 @@ if S.step==0:
     raw=response.get(key,{})
     if not isinstance(raw,dict):continue
     match=[row for row in evidence(raw) if row['id'] in {item['id'] for item in selected}]
-    validated=design_observation(key,raw,target,match,product)
+    validated=design_observation(key,raw,target,compatible_passages(subject,match),product)
     if validated and number(validated,key) is not None and str(raw.get('basis','')).strip():
      value=validated['value']
      if key=='hours' and not 1<=value<=8760:continue
@@ -446,6 +468,8 @@ if S.step==0:
       local=any(local_capacity_source(row) for row in match)
       if recommendations.get('capacity',{}).get('local') and not local:continue
      recommendations[key]={**raw,**validated,'status':'Source-linked benchmark — confirm applicability'}
+   if 'capacity' not in recommendations:
+    st.info('No matching annual output was verified. Capacity remains editable. Input quantities and unrelated processes are excluded.')
    method_url='https://www.nrel.gov/docs/fy15osti/62402.pdf#page=17'
    for key,value,reason in (
       ('hours',8760,'Continuous-operation scheduling proxy: 7,884 net on-stream hours ÷ 90% availability = 8,760 gross scheduled hours. Edit for the intended shift schedule.'),
@@ -454,10 +478,11 @@ if S.step==0:
     recommendations.setdefault(key,{'value':value,'basis':reason,'status':'Reference screening assumption — approval required',
                                     'links':[method_url]})
    S['definition_recommendations']={'signature':signature,'values':recommendations}
-   if (batch and isinstance(result.get('overview'),str) and result['overview'].strip()
+   log.warning('project evidence supported=%s selected=%d', [k for k,v in recommendations.items() if v.get('source_ids')],len(selected))
+   if (batch and 'inferred_defaults' not in result and isinstance(result.get('overview'),str) and result['overview'].strip()
        and all(recommendations.get(k,{}).get('source_ids') for k in ('capacity','hours','years'))
        and all(batch[3].get(k) for k in ('sector','product','unit'))):
-    cached('completed_project_v711',cache_key,lambda:[groups,result])
+    cached('completed_project_v711_recovery',cache_key,lambda:[groups,result])
   for key,item in recommendations.items():
    if S.get('definition_'+key) is None or S.get('definition_ai_applied',{}).get(key)==S.get('definition_'+key):
     value=item['value']

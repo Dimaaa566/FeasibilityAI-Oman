@@ -11,7 +11,7 @@ from test_feasibility import fixture
 
 
 def launch():
-    app = AppTest.from_file('app.py').run(timeout=30)
+    app = AppTest.from_file('app.py',default_timeout=30).run()
     assert not app.exception
     return app
 

@@ -49,3 +49,29 @@ def restore_snapshot(snapshot, register):
         if isinstance(item, dict):
             result[key] = {**item, 'passage_id': ids.get(str(item.get('passage_id')))}
     return restored, result
+
+
+def operating_evidence(product, rows):
+    """Recover explicit schedules and study lives even if omitted from a model completion."""
+    patterns = {
+        'years': (r'(\d{1,3})\s*(?:years?|yrs?)\b', 'years', 100),
+        'hours': (r'(\d{1,2},\d{3}|\d{1,4})\s*(?:hours?|hrs?|h)\s*(?:/|per\s+)(?:year|yr|annum)\b', 'hours/year', 8760)
+    }
+    found = {}
+    for row in rows:
+        for key, (pattern, unit, maximum) in patterns.items():
+            if key in found:
+                continue
+            for sentence in re.split(r'(?<=[.;!?])\s+',row['text']):
+                matches = re.findall(r'(?<![\w.,-])'+pattern,sentence,re.I)
+                if len(matches)!=1 or not re.search(CONTEXT[key],sentence,re.I):
+                    continue
+                value = int(matches[0].replace(',',''))
+                if not 0 < value <= maximum:
+                    continue
+                raw = dict(unit=unit,value=value,basis='Explicit operating assumption in the cited study.')
+                result = design_observation(key,raw,unit,[row],product)
+                if result:
+                    found[key]=result
+                    break
+    return found

@@ -198,6 +198,25 @@ def scholarly(q):
                         'text': abstract, 'kind': 'Open access abstract'})
     return out
 
+def industry_news(project):
+    """Public news headlines. Retain the publisher and link; never infer a rate from a snippet."""
+    from xml.etree import ElementTree
+    subject = re.sub(r'\b(?:plant|manufacturing|production|project)\b', '', project, flags=re.I).strip()
+    if not subject:
+        return []
+    response = requests.get('https://news.google.com/rss/search', params={
+        'q':f'"{subject}" "capacity" tonnes plant', 'hl':'en-US', 'gl':'US', 'ceid':'US:en'
+    }, timeout=(3,5))
+    response.raise_for_status()
+    rows = []
+    for item in ElementTree.fromstring(response.content).iter('item'):
+        title = item.findtext('title') or ''
+        url = item.findtext('link') or ''
+        if url.startswith('https://news.google.com/') and subject.casefold() in title.casefold():
+            rows.append(dict(title=title, text=title, url=url, kind='Publisher headline via Google News'))
+    return rows
+
+
 def bing_feed(query):
     """Read the free public search feed without following result links."""
     from xml.etree import ElementTree
@@ -329,10 +348,12 @@ def _collect(project, extra='', deep=False):
                                'techno economic scheduled operating hours'))
     if design:
         jobs.append((bing_feed, academic))
+        if extra.startswith('commercial plant'):
+            jobs.insert(0,(industry_news,project))
     if design or os.getenv('OPENALEX_API_KEY'):
         jobs.append((scholarly, academic))
     out, errors = [], []
-    pool = ThreadPoolExecutor(max_workers=min(8, len(jobs)))
+    pool = ThreadPoolExecutor(max_workers=min(9, len(jobs)))
     futures = {pool.submit(fn, query): (fn.__name__, query) for fn, query in jobs}
     try:
         deadline = 10 if design else 24
@@ -362,7 +383,7 @@ def _collect(project, extra='', deep=False):
         host=(urlsplit(row['url']).hostname or '').casefold()
         official=host.endswith('.gov.om') or host in {
             'investoman.om','www.investoman.om','suharinvest.om','www.suharinvest.om','madayn.om','www.madayn.om'}
-        capacity_fact=bool(re.search(r'\d[\d,.]*\s*(?:metric\s+)?(?:tonnes?|tons?|ktpa)',row['text'],re.I))
+        capacity_fact=bool(re.search(r'\d[\d,.]*\s*(?:metric\s+)?(?:tonnes?|tons?|k?tpa|t/y)',row['text'],re.I))
         financial_fact=bool(re.search(r'(?:\b(?:OMR|USD|EUR)\b|[$€]|\d\s*(?:kWh|MWh|%))',row['text'],re.I))
         asks_capacity='capacity' in extra.casefold()
         asks_finance=bool(re.search(r'cost|investment|tariff|price|benchmark',extra,re.I))
@@ -384,7 +405,7 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = ['research-v574', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v711b', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))
 
 

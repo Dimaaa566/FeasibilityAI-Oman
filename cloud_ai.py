@@ -1,4 +1,5 @@
 """Cached Groq-compatible client with bounded HTTP 429 handling."""
+import logging
 import hashlib
 import json
 import os
@@ -91,6 +92,9 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
                 raise RuntimeError(f'Cloud AI network request failed: {exc}') from exc
             time.sleep(2 ** attempt)
             continue
+        if not response.ok:
+            logging.getLogger('feasibility.ai').warning(
+                'completion groq=%s status=%d attempt=%d',is_groq,response.status_code,attempt+1)
         if response.status_code == 429:
             try:
                 delay = float(response.headers.get('Retry-After', 2 ** attempt))
