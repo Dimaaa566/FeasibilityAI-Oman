@@ -252,3 +252,31 @@ def test_individual_equipment_resume(monkeypatch):
     assert sum(i['count']*i['unit_cost_omr'] for i in draft['recipes']['equipment']['items'])==4000
     assert sum('Estimate one Test crusher' in p for p in calls)==1
     assert sum('Estimate one Test mill' in p for p in calls)==2
+
+
+def test_invalid_group_completion_splits_into_single_inputs(monkeypatch):
+    import cloud_ai, research, json
+    from streamlit.testing.v1 import AppTest
+    from pathlib import Path
+    calls=[]
+    monkeypatch.setattr(research,'collect',lambda *a,**kw:([],[]))
+    def complete(prompt,json_mode=False):
+        calls.append(prompt)
+        if 'Request equipment (' in prompt:
+            return json.dumps({'parameters':{'equipment':{'method':'equipment_items','unit':'OMR','basis':'Synthetic schedule','items':[{'name':'Test machine','count':1,'unit_cost_omr':1000,'basis':'Synthetic fixture'}]}}})
+        if 'Return JSON parameters keyed by input' in prompt:
+            raise cloud_ai.InvalidCompletion('Synthetic malformed response')
+        if 'Request installation (' in prompt:
+            return json.dumps({'parameters':{'installation':{'method':'factor','unit':'OMR','rate':0.2,'basis':'Synthetic installation factor'}}})
+        return '{}'
+    monkeypatch.setattr(cloud_ai,'complete',complete)
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')),default_timeout=60)
+    for k,v in dict(step=4,project='Synthetic malformed batch test',capacity=1000,unit='tonne',
+                    site='Test location',route='Test route',done={'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}).items():
+        app.session_state[k]=v
+    app.run()
+    next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
+    assert not app.exception
+    assert any('Return JSON parameters keyed by input' in p for p in calls)
+    assert any('Request installation (' in p for p in calls)
+    assert app.session_state['investment_draft']['recipes']['installation']['rate']==0.2
