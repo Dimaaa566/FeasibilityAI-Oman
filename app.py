@@ -1014,11 +1014,11 @@ elif S.step==4:
     schema='method:factor,rate (fraction of '+FACTORS[k][0]+'),unit,basis'
    elif k in PRODUCTS:
     q,p,_=PRODUCTS[k]
-    schema=f'method:quantity_rate,quantity,rate,quantity_unit:{q.format(unit=S.unit)},rate_unit:{p.format(unit=S.unit)},unit,basis'
+    schema=f'method:quantity_rate,quantity,rate,quantity_unit:{q.format(unit=S.unit)},rate_unit:{p.format(unit=S.unit)},unit,basis; quantity must be per product unit where specified, never annual tonnage'
    elif k=='equipment':
     schema='method:equipment_items,unit:OMR,basis,items:[{name,count,unit_cost_omr,basis}] for bare equipment'
    elif k in ('energy','water','gas'):
-    schema='method:direct,value,unit,basis; not_applicable:true only if inactive; also return top-level operands keyed by input with numerator and denominator each {value,unit,basis,assumption:true}'
+    schema='method:direct,value,unit,basis,not_applicable:true only if inactive; for positive use top-level operands keyed by input with numerator and denominator each {value,unit,basis,assumption:true}. Numerator is utility per hour, denominator product per hour'
    if k=='equipment' and route.get('equipment_schedule'):
     schedule=route['equipment_schedule']
     item_costs=state.setdefault('equipment_item_costs',dict(previous.get('equipment_item_costs',{})))
@@ -1100,10 +1100,17 @@ elif S.step==4:
    if batch not in state['completed_batches']:state['completed_batches'].append(batch)
    S['investment_draft']=state
    resolved=resolve_draft(state,{**proposed,**state['seed']})
-   unresolved=[k for k in keys if k not in resolved and k not in state['seed'] and k not in retried and k not in state['recipes'] and k not in state['calculations']]
-   if unresolved and payload:
+   unresolved=[k for k in keys if k not in resolved and k not in state['seed'] and k not in retried ]
+   if unresolved:
+    for field in unresolved:
+     state['recipes'].pop(field,None)
+     state['calculations'].pop(field,None)
     retried.update(unresolved)
     queue.extend((batch,[k]) for k in unresolved)
+  final_estimates=resolve_draft(state,{**proposed,**state['seed']})
+  unresolved=[k for k in expected if k not in final_estimates and k not in state['seed']]
+  if unresolved and not state.get('paused'):
+   state['paused']='Remaining estimates require another pass: '+', '.join(unresolved)
   return state
 
  if missing and not S.get('manual') and st.button('Resume preliminary engineering estimate' if S.get('investment_draft',{}).get('paused') else 'Build preliminary engineering estimate'):
