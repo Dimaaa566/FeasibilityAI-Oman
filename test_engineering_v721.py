@@ -20,7 +20,9 @@ def test_model_ids_and_valid_project_numbers(name):
         return dict(selections={f'S{i}':f'S{i}T1' for i in range(1,len(stages)+1)},
                     reason='Feedstock and grade require control at 50,000 tonnes/year.')
     result,reason,ai=suggest(ctx,dict(stages=stages,sources=ROWS),model)
-    assert ai and set(result)==set(stages) and 'Feedstock' in reason
+    assert ai and set(result)==set(stages)
+    assert all(f'{stage} — {technology}:' in reason for stage,technology in result.items())
+    assert 'Feedstock and grade require control' not in reason
     assert all(s in reason for s in stages)
 
 

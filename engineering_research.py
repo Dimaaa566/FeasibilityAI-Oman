@@ -383,7 +383,7 @@ def suggest(ctx,study,ask):
                     log.warning('recommendation validated attempt=%d stages=%d evidence=%d rationale=%s',
                                 attempt,len(groups),len(rows),'model' if reason else 'matrix')
                     return ({s:o['name'] for s,o in selected.items()},
-                            (reason[:650]+' ' if reason else '')+explanation(selected,groups,ctx),True)
+                            explanation(selected,groups,ctx),True)
             log.warning('recommendation rejected cause=%s attempt=%d',cause,attempt)
             prompt+=' Correct the previous error ('+cause+'). Return a complete JSON object using the supplied IDs.'
     log.warning('recommendation fallback cause=%s stages=%d evidence=%d',cause,len(groups),len(rows))

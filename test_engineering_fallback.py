@@ -90,7 +90,13 @@ def test_fixed_recipe_recalculates_with_equipment_cost():
         assert result['installation']['value']==base*.2
 
 
-def test_investment_resume_skips_completed_batch(monkeypatch):
+def test_investment_resume_retries_unresolved_batch(monkeypatch):
+    import research
+    searches=[]
+    def collect(project,extra=''):
+        searches.append(extra)
+        return [],[]
+    monkeypatch.setattr(research,'collect',collect)
     import cloud_ai
     from streamlit.testing.v1 import AppTest
     from pathlib import Path
@@ -113,7 +119,9 @@ def test_investment_resume_skips_completed_batch(monkeypatch):
     assert state['investment_draft']['completed_batches']==['capital']
     assert 'installation' in state['investment_draft']['recipes']
     next(b for b in app.button if b.label=='Resume preliminary engineering estimate').click().run()
-    assert len(calls)==5
+    assert len(calls)==6
+    assert any('capital' in q for q in searches)
+    assert sum('capital' in q for q in searches)>=2
     assert 'installation' not in calls[2].split('Requested')[1].split('Return compact')[0]
     assert len(state['investment_draft']['completed_batches'])==4
     assert 'installation' in state['investment_draft']['recipes']

@@ -939,14 +939,16 @@ elif S.step==4:
   )
   route=S.done.get('engineering',{}).get('selected_route') or {}
   known={key:round(item['value'],7) for key,item in {**proposed,**seed}.items()}
-  context=f'{S.project}; {S.site}; {S.route}; {S.capacity:g} {S.unit}/year. Existing inputs {known}. Equipment: {route.get("equipment",[])!s}'[:1600]
+  context=f'{S.project}; {S.site}; {S.route}; {S.capacity:g} {S.unit}/year. Existing inputs {known}. Equipment: {route.get("equipment_schedule",[])!s}'[:1600]
   # Fixed scheduling order and evidence already retrieved by the investment stage.
   for batch,fields in groups:
-   if batch in state['completed_batches']:continue
-   keys=[key for key in fields if key in expected and key not in retained]
+   keys=[key for key in fields if key in expected and key not in retained and key not in state['seed']]
+   if batch in state['completed_batches'] and not keys:continue
    if not keys:continue
    patterns=[COSTS.get(key,key.replace('_',' ')) for key in keys]
-   excerpts=relevant(list(S.sources),patterns,8)
+   equipment_names=' '.join(str(m.get('equipment','')) for m in route.get('equipment_schedule',[]) if isinstance(m,dict))
+   fresh=research(' '.join([S.site, batch.replace('_',' '), ' '.join(k.replace('_',' ') for k in keys), equipment_names[:250], 'industrial cost benchmark numerical capacity price']))
+   excerpts=relevant(list(fresh)+[r for r in S.sources if r['id'] not in {v['id'] for v in fresh}],patterns,8)
    prompt=(context+f' Requested { {key:expected[key] for key in keys} }. Return compact JSON with observations, operands and parameters. '
     'observations maps keys to {value,unit,passage_id,basis} for applicable cited figures. Preserve original units. '
     'operands maps keys to {basis,quantity,rate} for product cost, {basis,numerator,denominator} for intensity or price, '
@@ -969,9 +971,11 @@ elif S.step==4:
     for key in keys:state['trace'].setdefault(key,{})['interpretation']=state['paused']
     break
    observations=payload.get('observations',{})
+   if not isinstance(observations,dict):observations={}
+   observations={**{k:payload[k] for k in keys if isinstance(payload.get(k),dict)},**observations}
    state['recipes'].update(draft_inputs(payload,keys,expected))
    if isinstance(observations,dict):
-    extracted={**observations,'published_benchmarks':payload.get('published_benchmarks',[])}
+    extracted={**observations,**{k:payload[k] for k in ('equipment_scaling','cost_recipes','paired_observations') if isinstance(payload.get(k),dict)},'published_benchmarks':payload.get('published_benchmarks',[])}
     found=extract(keys,excerpts,state['benchmarks'] if batch=='capital' else None,trace=state['trace'],payload=extracted)
     state['seed'].update({key:value for key,value in found.items() if key in keys})
    equations=fixed_recipes(payload.get('operands'),{key:value[0] for key,value in FACTORS.items()})
@@ -984,7 +988,7 @@ elif S.step==4:
    for key in keys:
     state['trace'].setdefault(key,{}).update({'batch':batch,'sources_considered':[row['id'] for row in excerpts],
       'interpretation':'Operand recipe' if key in equations else 'Input supplied' if key in state['recipes'] or key in state['seed'] else 'Batch returned no applicable numerical input'})
-   state['completed_batches'].append(batch)
+   if batch not in state['completed_batches']:state['completed_batches'].append(batch)
    S['investment_draft']=state
   return state
 
