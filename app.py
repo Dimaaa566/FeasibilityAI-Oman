@@ -10,7 +10,7 @@ from research import collect
 from printable import render_report
 from evidence_selection import COSTS, relevant, hydrate_passages
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
-from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable
+from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable, RequestTooLarge
 from cache_store import cached
 from benchmarks import industry_estimates, throughput, RATE
 from design_research import design_observation, restore_snapshot, operating_evidence
@@ -941,7 +941,10 @@ elif S.step==4:
   known={key:round(item['value'],7) for key,item in {**proposed,**seed}.items()}
   context=f'{S.project}; {S.site}; {S.route}; {S.capacity:g} {S.unit}/year. Existing inputs {known}. Equipment: {route.get("equipment_schedule",[])!s}'[:1600]
   # Fixed scheduling order and evidence already retrieved by the investment stage.
-  for batch,fields in groups:
+  queue=list(groups)
+  while queue:
+   batch,fields=queue.pop(0)
+   retained=resolve_draft(state,{**proposed,**state['seed']})
    keys=[key for key in fields if key in expected and key not in retained and key not in state['seed']]
    if batch in state['completed_batches'] and not keys:continue
    if not keys:continue
@@ -962,6 +965,19 @@ elif S.step==4:
     prompt+=' Optional published_benchmarks: at most two items with label, value, unit, scope and passage_id for comparable whole-project costs.'
    try:
     payload=ask_screening(prompt,excerpts)
+   except RequestTooLarge as exc:
+    if len(keys)>1:
+     mid=len(keys)//2
+     queue[0:0]=[(batch,keys[:mid]),(batch,keys[mid:])]
+     continue
+    try:
+     excerpts=excerpts[:2]
+     payload=ask_screening(prompt,excerpts)
+    except RuntimeError as smaller_exc:
+     state['paused']=str(smaller_exc)
+     state['trace'].setdefault(keys[0],{})['interpretation']=state['paused']
+     S['investment_draft']=state
+     break
    except QuotaUnavailable as exc:
     state['paused']=str(exc)
     for key in keys:state['trace'].setdefault(key,{})['interpretation']='Paused before batch: '+str(exc)
