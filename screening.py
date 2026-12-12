@@ -152,6 +152,20 @@ def calculate_draft(draft, approved, capacity, validate):
             quantity, rate=spec.get('quantity'),spec.get('rate')
             if not all(_positive(x) for x in (quantity,rate)):
                 continue
+            # Waste intensity is not annual tonnage. Reject a mass balance
+            # inconsistent with the feed intensity, rather than silently rescaling it.
+            if key=='waste':
+                feed=draft.get('raw',{})
+                feed_quantity=feed.get('quantity') if feed.get('method')=='quantity_rate' else None
+                if _positive(feed_quantity) and quantity>feed_quantity:
+                    continue
+                # A very large waste/product ratio needs explicit mass-balance review.
+                # This guard does not apply to a user-supplied, approved value.
+                unit=str(spec.get('quantity_unit','')).casefold()
+                if unit in ('tonne/tonne','tonne/t','tonne/tonnes') and quantity>10:
+                    continue
+                if unit=='tonne/kg' and quantity>.01:
+                    continue
             value=quantity*rate
             basis=f"{PRODUCTS[key][2]}: {quantity:g} × {rate:g}. {basis}"
         elif method=='equipment_items' and key=='equipment':
