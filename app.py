@@ -912,223 +912,43 @@ elif S.step==4:
       'basis':f"{voltage} assumed. {electricity['condition']}",'links':[electricity['url']]}
     st.rerun()
  def build_screening():
-  # Benchmarks are conditional proposals until the user adopts the screening basis.
   previous=S.get('investment_draft',{})
-  seed=dict(previous.get('seed',{}))
-  market=export_price_comparisons(S.project,S.unit,S.sources,hs_codes)
-  if 'price' in missing and len(market)==1:
-   pass # Trade values remain comparators only.
-  if 'interest' in missing and lending:
-   seed['interest']={'value':lending['lending_benchmark']['rate'],
-                    'status':'Engineering estimate — market lending proxy',
-                    'basis':lending['condition'],'links':[lending['url']]}
-  if 'byproduct' in missing:
-   seed['byproduct']={'value':0.0,'status':'Hypothetical screening assumption — unconfirmed revenue excluded',
-                     'basis':'No revenue credited until a saleable by-product, quantity and offtake terms are supported. Disposal or handling costs still require a separate estimate.',
-                     'links':[]}
-  if 'tax_holiday' in missing:
-   seed['tax_holiday']={'value':0.0,'status':'Hypothetical screening assumption — no unconfirmed exemption applied',
-                       'basis':'No tax holiday credited unless eligibility and duration are established for the approved site.',
-                       'links':[]}
-  remaining=[key for key in missing if key not in seed]
-  expected={key:units[key].replace('unit',S.unit) for key in remaining}
-  state={'seed':seed,'recipes':dict(previous.get('recipes',{})),
+  state={**previous,'seed':dict(previous.get('seed',{})),
+         'recipes':dict(previous.get('recipes',{})),
          'calculations':dict(previous.get('calculations',{})),
          'trace':dict(previous.get('trace',extraction_trace)),
-         'completed_batches':list(previous.get('completed_batches',[])),
-         'approved_keys':list(previous.get('approved_keys',[])),
-         'benchmarks':list(previous.get('benchmarks',[])),
-         'equipment_item_costs':dict(previous.get('equipment_item_costs',{})),
-         'general_screening':bool(S.done.get('engineering',{}).get('selected_route')),
-         'adopted':False}
-  retained=resolve_draft(state,{**proposed,**seed})
-  # Resolve project-specific physical and market drivers before secondary costs.
-  if state['general_screening']:
-   base={**proposed,**seed}
-   schedule=(S.done.get('engineering',{}).get('selected_route') or {}).get('equipment_schedule',[])
-   hours=base.get('hours',{}).get('value')
-   if 'energy' in expected and hours and S.capacity>0 and schedule and all(
-       isinstance(m.get('power'),(int,float)) and m['power']>=0 and isinstance(m.get('count'),(int,float)) and m['count']>0 for m in schedule):
-    power=sum(m['power']*m['count'] for m in schedule)
-    if power>0:
-     state['calculations']['energy']={'method':'quotient','basis':'Total scheduled equipment operating load divided by nameplate hourly throughput; preliminary simultaneous operation assumption.',
-       'operands':[{'value':power,'unit':'kW','assumption':True,'basis':'Sum of scheduled equipment operating loads.'},
-                   {'value':S.capacity/hours,'unit':S.unit+'/hour','assumption':True,'basis':'Approved annual capacity divided by operating hours.'}]}
-  groups=(
-      ('capital',('equipment','installation','construction','infrastructure','engineering','land_capital','working_capital','contingency','import_share')),
-      ('materials_utilities',('raw','energy','water','gas','tariff','water_price','gas_price','waste')),
-      ('operations_market',('price','labor','maintenance','logistics','other','land','overhead','utilization','hours')),
-      ('financing',('years','tax','vat','customs','vat_recovery','debt_share','interest','loan_years','discount')),
-  )
+         'general_screening':True,'adopted':False}
+  state.pop('paused',None)
   route=S.done.get('engineering',{}).get('selected_route') or {}
-  known={key:round(item['value'],7) for key,item in {**proposed,**seed}.items()}
-  context=f'{S.project}; {S.site}; {S.route}; {S.capacity:g} {S.unit}/year. Existing inputs {known}. Equipment: {route.get("equipment_schedule",[])!s}'[:1600]
-  # Fixed scheduling order and evidence already retrieved by the investment stage.
-  queue=list(groups)
-  if state['general_screening']:
-   # Calculate working capital only after operating cost drivers are known.
-   queue=[('capital',('equipment',)),groups[1],groups[2],('capital',tuple(k for k in groups[0][1] if k not in ('equipment','working_capital'))),groups[3],('capital',('working_capital',))]
-  retried=set()
-  import time
-  deadline=time.monotonic()+45
-  while queue:
-   if time.monotonic()>deadline:
-    state['paused']='Research time budget reached. Resume to calculate remaining inputs.'
-    break
-   batch,fields=queue.pop(0)
-   retained=resolve_draft(state,{**proposed,**state['seed']})
-   keys=[key for key in fields if key in expected and key not in retained and key not in state['seed']]
-   if batch in state['completed_batches'] and not keys:continue
-   if not keys:continue
-   patterns=[COSTS.get(key,key.replace('_',' ')) for key in keys]
-   equipment_names=' '.join(str(m.get('equipment','')) for m in route.get('equipment_schedule',[]) if isinstance(m,dict))
-   # Reuse evidence collected by preceding stages rather than searching every parameter.
-   if len(keys)>1:
-    # Preserve item-level equipment recovery; consolidate other small requests.
-    if 'equipment' in keys:
-     queue[0:0]=[(batch,['equipment']),(batch,[k for k in keys if k!='equipment'])]
-     continue
-    chunk=keys[:3]
-    rest=keys[3:]
-    schemas=[]
-    for field in chunk:
-     unit=expected[field]
-     if field in FACTORS:
-      schema='method:factor,rate fraction of '+FACTORS[field][0]
-     elif field in PRODUCTS:
-      q,p,_=PRODUCTS[field]
-      schema=f'method:quantity_rate,quantity,rate,quantity_unit:{q.format(unit=S.unit)},rate_unit:{p.format(unit=S.unit)}'
-     elif field in ('energy','water','gas','land','land_capital','working_capital','waste','other'):
-      schema='method:direct,value or operands with numerator/denominator or quantity/rate'
-     else:
-      schema='method:direct,value'
-     schemas.append(f'{field} ({unit}): {schema}; unit,basis')
-    prompt=(f'COMPACT INVESTMENT. {S.project[:120]}; {S.site[:60]}; {S.capacity:g} {S.unit}/year. '
-            f'Equipment: {equipment_names[:180]}. Return JSON parameters keyed by input: '+ '; '.join(schemas)+
-            '. Use short engineering rationales and reasonable scenario estimates; zero only with explicit not_applicable:true and explanation. Never invent citations.')
-    excerpts=relevant(list(S.sources),patterns,3)
-    try:
-     payload=ask_screening(prompt,excerpts)
-    except (RequestTooLarge, InvalidCompletion):
-     queue[0:0]=[(batch,[k]) for k in chunk]+([(batch,rest)] if rest else [])
-     continue
-    except RuntimeError as exc:
-     state['paused']=str(exc)
-     break
-    state['recipes'].update(draft_inputs(payload,chunk,expected))
-    state['calculations'].update({k:v for k,v in fixed_recipes(payload.get('operands'),{k:v[0] for k,v in FACTORS.items()}).items() if k in chunk})
-    resolved=resolve_draft(state,{**proposed,**state['seed']})
-    if batch not in state['completed_batches']:state['completed_batches'].append(batch)
-    S['investment_draft']=state
-    queue[0:0]=([(batch,rest)] if rest else [])+[(batch,[k]) for k in chunk if k not in resolved and k not in state['seed']]
-    continue
-   excerpts=relevant(list(S.sources),patterns,8)
-   k=keys[0]
-   schema='method:direct,value,unit,basis; not_applicable:true only if inactive'
-   if k in FACTORS:
-    schema='method:factor,rate (fraction of '+FACTORS[k][0]+'),unit,basis'
-   elif k in PRODUCTS:
-    q,p,_=PRODUCTS[k]
-    schema=f'method:quantity_rate,quantity,rate,quantity_unit:{q.format(unit=S.unit)},rate_unit:{p.format(unit=S.unit)},unit,basis; quantity must be per product unit where specified, never annual tonnage'
-   elif k=='equipment':
-    schema='method:equipment_items,unit:OMR,basis,items:[{name,count,unit_cost_omr,basis}] for bare equipment'
-   elif k in ('energy','water','gas'):
-    schema='method:direct,value,unit,basis,not_applicable:true only if inactive; for positive use top-level operands keyed by input with numerator and denominator each {value,unit,basis,assumption:true}. Numerator is utility per hour, denominator product per hour'
-   if k=='equipment' and route.get('equipment_schedule'):
-    schedule=route['equipment_schedule']
-    item_costs=state.setdefault('equipment_item_costs',dict(previous.get('equipment_item_costs',{})))
-    try:
-     for index,machine in enumerate(schedule):
-      name=str(machine['equipment'])
-      count=int(machine['count'])
-      if count<=0:raise RuntimeError('Invalid approved equipment count.')
-      item_id=f'{index}:{name}:{count}:{machine.get("basis","")}'
-      if item_id in item_costs:continue
-      if time.monotonic()>deadline:raise RuntimeError('Research time budget reached; resume remaining equipment.')
-      sources=relevant(list(S.sources),[name,'equipment purchase price','capital cost'],3)
-      question=(f'COMPACT INVESTMENT. {S.project[:100]}; {S.capacity:g} {S.unit}/year. '
-                f'Estimate one {name[:100]} sized for {str(machine.get("basis",""))[:200]}. '
-                'Return JSON {unit_cost_omr:number,basis:string}. Explain price proxy and currency conversion. '
-                'Use a reasonable preliminary engineering price proxy if no exact quote exists; no invented published citations.')
-      try:
-       item=ask_screening(question,sources)
-      except (RequestTooLarge, InvalidCompletion):
-       item=ask_screening(question,[])
-      value=item.get('unit_cost_omr')
-      if type(value) not in (int,float) or not math.isfinite(value) or value<=0 or not str(item.get('basis','')).strip():
-       raise RuntimeError('Unresolved equipment price: '+name)
-      item_costs[item_id]={'name':f'{index+1}. {name}','count':count,'unit_cost_omr':value,'basis':str(item['basis'])[:500]}
-      S['investment_draft']=state
-     state['recipes']['equipment']={'method':'equipment_items','unit':'OMR','basis':'Hypothetical itemized purchase costs, excluding installation.','items':[item_costs[f'{i}:{m["equipment"]}:{int(m["count"])}:{m.get("basis","")}'] for i,m in enumerate(schedule)]}
-     S['investment_draft']=state
-     continue
-    except RuntimeError as exc:
-     state['paused']=str(exc)
-     S['investment_draft']=state
-     break
-   prompt=(f'COMPACT INVESTMENT. {S.project[:160]}; {S.site[:80]}; {S.capacity:g} {S.unit}/year. '
-           f'Request {k} ({expected[k]}). Equipment: {equipment_names[:250]}. '
-           f'JSON: parameters:{{{k}:{{{schema}}}}}; observations:{{{k}:{{value,unit,passage_id,basis}}}}. '
-           'Use actual source units for observations. If exact evidence is missing, use a reasoned engineering screening assumption with calculation basis. Never invent published facts.')
-   try:
-    payload=ask_screening(prompt,excerpts)
-   except (RequestTooLarge, InvalidCompletion) as exc:
-    if len(keys)>1:
-     mid=len(keys)//2
-     queue[0:0]=[(batch,keys[:mid]),(batch,keys[mid:])]
-     continue
-    try:
-     excerpts=excerpts[:2]
-     payload=ask_screening(prompt,excerpts[:1])
-    except RuntimeError as smaller_exc:
-     state['paused']=str(smaller_exc)
-     state['trace'].setdefault(keys[0],{})['interpretation']=state['paused']
-     S['investment_draft']=state
-     break
-   except QuotaUnavailable as exc:
-    state['paused']=str(exc)
-    for key in keys:state['trace'].setdefault(key,{})['interpretation']='Paused before batch: '+str(exc)
-    break
-   except RuntimeError as exc:
-    state['paused']='Batch interrupted: '+str(exc)
-    for key in keys:state['trace'].setdefault(key,{})['interpretation']=state['paused']
-    break
-   observations=payload.get('observations',{})
-   if not isinstance(observations,dict):observations={}
-   observations={**{k:payload[k] for k in keys if isinstance(payload.get(k),dict)},**observations}
-   recipe_rejections={}
-   state['recipes'].update(draft_inputs(payload,keys,expected,recipe_rejections))
-   if isinstance(observations,dict):
-    extracted={**observations,**{k:payload[k] for k in ('equipment_scaling','cost_recipes','paired_observations') if isinstance(payload.get(k),dict)},'published_benchmarks':payload.get('published_benchmarks',[])}
-    found=extract(keys,excerpts,state['benchmarks'] if batch=='capital' else None,trace=state['trace'],payload=extracted)
-    state['seed'].update({key:value for key,value in found.items() if key in keys})
-   equations=fixed_recipes(payload.get('operands'),{key:value[0] for key,value in FACTORS.items()})
-   state['calculations'].update({key:value for key,value in equations.items() if key in keys})
-   if 'price' in keys and 'price' not in state['seed'] and payload.get('trade_hs'):
-    from research import trade_report_excerpts
-    trade_rows=register_evidence(trade_report_excerpts(payload['trade_hs']),[])
-    offers=export_price_comparisons(S.project,S.unit,trade_rows)
-    # Trade values remain comparators only.
-   for key in keys:
-    state['trace'].setdefault(key,{}).update({'batch':batch,'sources_considered':[row['id'] for row in excerpts],
-      'interpretation':'Operand recipe' if key in equations else 'Input supplied' if key in state['recipes'] or key in state['seed'] else 'Batch returned no applicable numerical input'})
-   if batch not in state['completed_batches']:state['completed_batches'].append(batch)
-   S['investment_draft']=state
-   resolved=resolve_draft(state,{**proposed,**state['seed']})
-   unresolved=[k for k in keys if k not in resolved and k not in state['seed'] and k not in retried ]
-   if unresolved:
-    for field in unresolved:
-     state['recipes'].pop(field,None)
-     state['calculations'].pop(field,None)
-    retried.update(unresolved)
-    queue.extend((batch,[k]) for k in unresolved)
-  final_estimates=resolve_draft(state,{**proposed,**state['seed']})
-  unresolved=[k for k in expected if k not in final_estimates and k not in state['seed']]
-  if unresolved and not state.get('paused'):
-   state['paused']='Remaining estimates require another pass: '+', '.join(unresolved)
+  existing={**proposed,**state['seed']}
+  estimates=resolve_draft(state,existing)
+  keys=[k for k in ('equipment','raw','energy','water','gas','labor','logistics','waste')
+        if k not in existing and k not in estimates]
+  if not keys:return state
+  expected={k:units[k].replace('/unit','/'+S.unit) for k in keys}
+  schemas={'equipment':'equipment_items, items:[{name,count,unit_cost_omr,basis}]',
+           **{k:f'quantity_rate, quantity, rate, quantity_unit:{q.format(unit=S.unit)}, rate_unit:{p.format(unit=S.unit)}'
+              for k,(q,p,_) in PRODUCTS.items()}}
+  schema='; '.join(f'{k} ({expected[k]}): {schemas[k]}' for k in keys if k in schemas)
+  utilities=', '.join(k for k in keys if k in ('energy','water','gas'))
+  schedule='; '.join(f"{row.get('count','?')}× {row.get('equipment','')} ({str(row.get('basis',''))[:45]})"
+                     for row in route.get('equipment_schedule',[]))
+  prompt=(f'COMPACT INVESTMENT. {S.project[:130]}, {S.site[:60]}, {S.capacity:g} {S.unit}/year. '
+          f'Route {str(S.route)[:100]}. Equipment {schedule[:220]}. '
+          f'Return JSON parameters keyed by input, each with unit,basis,method and fields: {schema}. '
+          f'Also return operands for {utilities} if applicable: numerator (utility/h), denominator ({S.unit}/h), and basis. '
+          'Each operand has value,unit,basis,assumption:true. For inactive inputs use method:direct,value:0,'
+          'not_applicable:true, and a route-specific basis. Do not invent citations.')
+  excerpts=relevant(list(S.sources),[COSTS.get(k,k) for k in keys],3)
+  try:
+   payload=ask_screening(prompt,excerpts)
+   state['recipes'].update(draft_inputs(payload,keys,expected))
+   state['calculations'].update({k:v for k,v in fixed_recipes(payload.get('operands'),{}).items() if k in keys})
+  except RuntimeError as exc:
+   state['paused']=str(exc)
   return state
 
- if missing and not S.get('manual') and st.button('Resume preliminary engineering estimate' if S.get('investment_draft',{}).get('paused') else 'Build preliminary engineering estimate'):
+ if missing and not S.get('manual') and st.button('Retry AI cost refinement' if S.get('investment_draft',{}).get('paused') else 'Refine cost assumptions with AI'):
   with st.spinner('Building a source-informed estimate and a range for each major driver…'):
    S['investment_draft']=build_screening()
   if not S['investment_draft']['recipes'] and not S['investment_draft']['seed'] and not S['investment_draft']['calculations']:
@@ -1136,7 +956,7 @@ elif S.step==4:
   st.rerun()
  draft=S.get('investment_draft',{})
  if draft:
-  if draft.get('paused'):st.info(draft['paused']+' Completed batches and sourced inputs have been retained.')
+  if draft.get('paused'):st.info(draft['paused']+' Review the engineering estimates below to proceed.')
   direct=dict(proposed)
   seeds={key:value for key,value in draft['seed'].items() if key not in direct}
   estimates=resolve_draft(draft,{**direct,**seeds})
@@ -1164,21 +984,38 @@ elif S.step==4:
    st.button('Adopt preliminary screening estimates',on_click=approve_screening_draft)
  else:direct=dict(proposed)
 
+ from investment_fallback import fallback_costs
  from investment_scenario import preliminary_scenario
  route_basis=S.done.get('engineering',{}).get('selected_route',{})
  approved_site=S.done.get('locations',{}).get('approved',{})
- auto_scenario=preliminary_scenario(S.get('project_definition',{}).get('product') or S.project,
-                    route_basis,S.site,S.unit,proposed,references,approved_site) if not S.get('manual') else {}
- if auto_scenario:
-  st.warning('Preliminary screening basis. Review the installed scope, assumed allocation, utility tariffs, selling-price proxy and financing terms before approval. Offsite infrastructure and contract terms can materially change cost.')
-  scoped={'equipment','installation','construction','engineering','infrastructure','labor','maintenance','overhead'}-set(route_basis.get('engineering_transfer',{}))
-  proposed={**auto_scenario,**proposed,**{k:v for k,v in auto_scenario.items() if k in scoped}}
-  with st.expander('Proposed assumptions and market benchmarks'):
-   st.dataframe(pd.DataFrame([{'Input':k,'Value':v['value'],'Status':v['status'],'Basis':v['basis']}
-                              for k,v in auto_scenario.items()]),hide_index=True)
-  scenario_confirmed=st.checkbox('I approve the preliminary cost and economic assumptions')
- else:
-  scenario_confirmed=True
+ product=S.get('project_definition',{}).get('product') or S.project
+ scenario_enabled=not S.get('manual') and S.get('case') not in cases
+
+ def complete_cost_basis(inputs, overrides=None):
+  overrides=overrides or {}
+  base={**inputs,**overrides}
+  if not scenario_enabled:return base,{}
+  scoped=preliminary_scenario(product,route_basis,S.site,S.unit,base,references,approved_site)
+  # Keep published or adopted rows and user overrides ahead of screening proxies.
+  scoped.pop('working_capital',None)
+  scoped.pop('price',None)
+  if 'equipment' in base:
+   for key in ('installation','construction','engineering','infrastructure','maintenance'):
+    scoped.pop(key,None)
+  if 'labor' in base:scoped.pop('overhead',None)
+  if base.get('gas',{}).get('value',0)>0 and scoped.get('gas_price',{}).get('value')==0:
+   scoped.pop('gas_price')
+  if 'gas_price' in base and base.get('gas_price',{}).get('value')==0 and base.get('gas_price',{}).get('status','').endswith('not applicable'):
+   # An explicit inactive fuel price implies inactive consumption for missing gas duty.
+   scoped.setdefault('gas',{'value':0.,'status':'Hypothetical screening assumption — explicitly not applicable',
+                           'basis':'No gas consumption assumed for the explicitly inactive fuel line.','links':[]})
+  merged={**scoped,**base}
+  fallback=fallback_costs(product,S.unit,route_basis,approved_site,merged,references,number)
+  assumptions={k:v for k,v in {**scoped,**fallback}.items() if k not in base}
+  return {**base,**assumptions},assumptions
+
+ before_scenario=dict(proposed)
+ proposed,auto_scenario=complete_cost_basis(before_scenario)
 
  if S.get('case') not in cases:
   unresolved=[k for k in active_units if k not in proposed]
@@ -1208,15 +1045,24 @@ elif S.step==4:
     if v is None:invalid.append(k)
     else:overrides[k]={'value':v,'status':'User scenario assumption','basis':'Explicit project input. Independently verify before use.','links':[]}
    st.form_submit_button('Apply manual inputs')
-   if draft and approved_keys:
-    manual={**direct,**{key:value for key,value in seeds.items() if key in approved_keys},**overrides}
-    calculated=resolve_draft(draft,manual)
-    proposed={**manual,**{key:value for key,value in calculated.items() if key in approved_keys or key in overrides}}
-   else:proposed.update(overrides)
    if invalid:st.error('Invalid numeric inputs: '+', '.join(invalid))
+  if draft and approved_keys:
+   base={**direct,**{key:value for key,value in seeds.items() if key in approved_keys},**overrides}
+   calculated=resolve_draft(draft,base)
+   before_scenario={**base,**{key:value for key,value in calculated.items() if key in approved_keys}}
+  proposed,auto_scenario=complete_cost_basis(before_scenario,overrides)
+  proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only.','links':[]}
  else:invalid=[]
- if S.get('case') not in cases:
-  proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only; not a commercial selling price.','links':[]}
+ if auto_scenario:
+  st.warning('Review the preliminary engineering cost basis. Replace scenario rates and quantities with project-specific quotes when available.')
+  with st.expander('Proposed assumptions and market benchmarks'):
+   st.dataframe(pd.DataFrame([{'Input':k,'Value':v['value'],'Status':v['status'],'Basis':v['basis']}
+                              for k,v in auto_scenario.items()]),hide_index=True)
+  scenario_confirmed=st.checkbox('I approve the preliminary cost and economic assumptions',
+     key=f'confirm_costs_{S.project}_{S.site}_{S.route}_{S.capacity}')
+ else:
+  scenario_confirmed=True
+
  applicability_errors=validate_not_applicable(proposed)
  for message in applicability_errors:st.error(message)
  missing=[k for k in active_units if k not in proposed]
