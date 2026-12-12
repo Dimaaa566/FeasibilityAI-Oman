@@ -150,3 +150,22 @@ def test_http_413_splits_investment_batch(monkeypatch):
     assert len(calls)>=6
     assert len(calls[1].split('Requested')[1].split('Return compact')[0]) < len(calls[0].split('Requested')[1].split('Return compact')[0])
     assert not app.session_state['investment_draft'].get('paused')
+
+
+def test_itemized_equipment_and_dependent_costs():
+    from screening import draft_inputs, calculate_draft
+    expected={'equipment':'OMR','installation':'OMR','maintenance':'OMR/year'}
+    payload={'parameters':{
+        'equipment':{'method':'equipment_items','unit':'OMR','basis':'Illustrative sized equipment schedule.',
+                     'items':[{'name':'Test machine A','count':2,'unit_cost_omr':1000,'basis':'Hypothetical unit cost for test.'},
+                              {'name':'Test machine B','count':1,'unit_cost_omr':500,'basis':'Hypothetical unit cost for test.'}]},
+        'installation':{'method':'factor','unit':'OMR','rate':.2,'basis':'Installation fraction of equipment.'},
+        'maintenance':{'method':'factor','unit':'OMR/year','rate':.05,'basis':'Annual maintenance fraction.'}}}
+    draft=draft_inputs(payload,list(expected),expected)
+    result=calculate_draft(draft,{},1000,lambda item,key:item.get('value'))
+    assert result['equipment']['value']==2500
+    assert result['installation']['value']==500
+    assert result['maintenance']['value']==125
+    assert 'Hypothetical' in result['equipment']['status']
+    payload['parameters']['equipment']['items'][0]['count']=-1
+    assert not calculate_draft(draft_inputs(payload,list(expected),expected),{},1000,lambda item,key:item.get('value'))
