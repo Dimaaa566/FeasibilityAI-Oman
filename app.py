@@ -1683,16 +1683,37 @@ with st.sidebar.expander('Ask FeasibilityAI',expanded=True):
  q=st.text_input('Question')
  if st.button('Research and answer',disabled=not q.strip()):
   try:
-   try:rr=research(q)
-   except Exception:rr=[]
+   capacity_question=bool(re.search(r'\b(capacity|nameplate|plant size|production scale)\b',q,re.I))
+   subject=re.sub(r'\b(suggest|recommend|what|which|is|a|the|for|of|capacity|nameplate|plant|size|production|scale|should|be|in|oman)\b',' ',q,flags=re.I)
+   subject=' '.join(subject.split()).strip(' ?.,') or S.get('project_definition',{}).get('product') or S.project
+   rr=[]
+   if capacity_question and subject:
+    from location_catalog import capacity_references
+    rr.extend(register_evidence(capacity_references(subject),[]))
+    try:
+     records,errors=collect(subject,extra='annual nameplate production capacity tonnes per year industrial plant Oman project')
+     rr.extend(register_evidence(records,errors))
+    except Exception as exc:S['search_errors']=S.get('search_errors',[])+[str(exc)]
+   try:rr.extend(research(q))
+   except Exception as exc:S['search_errors']=S.get('search_errors',[])+[str(exc)]
    if not rr:
-    try:rr=research(q+' industrial project benchmark feasibility design capacity')
-    except Exception:rr=[]
+    try:rr.extend(research(q+' industrial project benchmark feasibility design capacity'))
+    except Exception:pass
    rr=list({str(r['id']):r for r in [*rr,*S.sources]}.values())[:16]
+   claims=[]
+   if capacity_question and subject:
+    benchmark=capacity_from_excerpt(subject,'tonne',rr)
+    if benchmark and evidence(benchmark):
+     claims.append({**benchmark,'answer':f"Published comparator: {benchmark['value']:,.0f} tonnes/year. Use this as a preliminary capacity screening scenario, not an optimized plant size. Confirm demand, resource availability, capital budget and technology scale before approval."})
    context=f'Project {S.project}; capacity {S.capacity}; site {S.site}; technology {S.route}; approved inputs {S.a}. Question: {q}.'
    prompt=context+' Return claims array with answer, basis, quote, source_ids. Give a useful recommendation with units, assumptions and uncertainty. Clearly distinguish hypothetical screening assumptions from published facts. Never invent quotations or source IDs. If evidence is insufficient, give a conditional preliminary estimate or explain what inputs are needed.'
-   answer=ask(prompt+' Use hypothetical screening assumptions when necessary.',rr)
-   claims=[claim for claim in items(answer,'claims') if isinstance(claim.get('answer'),str) and claim['answer'].strip()]
+   try:
+    answer=ask(prompt+' Use hypothetical screening assumptions when necessary.',rr)
+    claims.extend(claim for claim in items(answer,'claims') if isinstance(claim.get('answer'),str) and claim['answer'].strip())
+   except Exception as exc:
+    S['search_errors']=S.get('search_errors',[])+['Assistant AI: '+str(exc)]
+   if not claims and capacity_question and S.capacity and subject.casefold() in S.project.casefold():
+    claims.append({'answer':f"Current project design basis: {S.capacity:,.0f} {S.unit}/year. Use this as a screening scenario pending market and resource validation.",'basis':'Current project input, not an independently verified benchmark.'})
    history.append({'question':q,'claims':claims,'error':'No usable AI response. Retry with product, location and scale specified.'})
    st.rerun()
   except Exception as exc:st.warning('Research or AI request failed. Retry later or narrow the question. '+str(exc))
