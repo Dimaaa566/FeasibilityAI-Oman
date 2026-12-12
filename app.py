@@ -358,7 +358,10 @@ if S.step==0:
      result=ask('Research '+project.strip()+'. Return JSON with sector, product, unit (base production unit without /year), classification, feedstock, overview, routes. Respect specified feedstock. Also return capacity, hours, utilization, years each as {value,unit,passage_id,basis}. Use exact numerical evidence, gross scheduled hours, annual nameplate capacity and project lifetime. Omit unsupported numbers. Overview must cover purpose, materials, process and applications. Do not invent citations.',project_rows)
     S['definition_research_batch']=(project.strip(),groups,project_rows,result)
     S['definition_research_seconds']=monotonic()-started
-    if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):raise RuntimeError('Incomplete industrial identification.')
+    if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):
+     if all(S.get('definition_'+k) for k in ('sector','product','unit')):
+      result={**result,**{k:S['definition_'+k] for k in ('sector','product','unit')}}
+     else:raise RuntimeError('Incomplete industrial identification.')
     for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
     S['definition_classification']=result.get('classification')
     S['definition_routes']=result.get('routes',[])
@@ -462,7 +465,16 @@ if S.step==0:
     item=suggested.get(key,{})
     st.metric('AI recommendation',f"{item['value']:,.2f}".rstrip('0').rstrip('.') if 'value' in item else 'Not established')
     inputs[key]=st.number_input(label,min_value=1 if key=='years' else 0.,max_value=maximum,value=None,key='definition_'+key)
-    st.caption(target)
+    if key=='capacity':
+     from design_units import compatible_units, unit_factor
+     choices=compatible_units(unit)
+     display_unit=st.selectbox('Capacity unit',choices,key='capacity_display_unit_'+unit)
+     factor=unit_factor(unit,display_unit)
+     if factor!=1:
+      shown=st.number_input('Capacity in selected unit',min_value=0.,value=float((inputs[key] or 0)*factor),key='capacity_converted_'+unit+'_'+display_unit+'_'+str(inputs[key]))
+      inputs[key]=shown/factor
+    else:
+     st.selectbox('Unit', [target],key='definition_display_'+key)
  S.setdefault('definition_utilization',old_inputs.get('utilization',{}).get('value',.9)*100)
  inputs['utilization']=S['definition_utilization'] or 90.
  if inputs['capacity']:
@@ -1352,6 +1364,8 @@ elif S.step==5:
   reviewed=dict(seed)
   st.subheader('Live economic assumptions')
   st.caption('MARR is the approved project discount rate, not the loan interest rate. Edits are hypothetical until approved. Capacity changes hold installed scope fixed; revisit engineering for resizing.')
+  reviewed['utilization']=st.number_input('Capacity utilization (%)',min_value=0.01,max_value=100.,value=float(seed['utilization']*100),key=f'{draft_key}_{revision}_utilization')/100
+  st.caption(f"Actual annual production: {reviewed['capacity']*reviewed['utilization']:,.2f} {S.unit}/year")
   reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(seed['discount']*100),key=f'{draft_key}_{revision}_marr')/100
   st.caption(S.basis.get('discount',{}).get('basis','Inherited screening assumption; confirm investor hurdle rate.'))
 
