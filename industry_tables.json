@@ -1,0 +1,1081 @@
+{
+  "quarterly_sources": [
+    "https://www2.census.gov/programs-surveys/qpc/tables/2025/2025-qtr-table-final-q1.xlsx",
+    "https://www2.census.gov/programs-surveys/qpc/tables/2025/2025-qtr-table-final-q2.xlsx",
+    "https://www2.census.gov/programs-surveys/qpc/tables/2025/2025-qtr-table-final-q3.xlsx",
+    "https://www2.census.gov/programs-surveys/qpc/tables/2025/2025-qtr-table-final-q4.xlsx"
+  ],
+  "class_source": "https://www.irs.gov/pub/irs-prior/p946--2025.pdf",
+  "sectors": {
+    "31-33": {
+      "industry": "All manufacturing 1/",
+      "hours": {
+        "1": 66.7
+      }
+    },
+    "3111,7,8": {
+      "industry": "Animal food, bakery and tortilla mfg., seafood product preparation and packaging",
+      "hours": {
+        "1": 74.9,
+        "2": 82.1,
+        "3": 80.5,
+        "4": 97.6
+      }
+    },
+    "3112,5,6": {
+      "industry": "Grain and oilseed milling, dairy, and animal slaughtering and processing",
+      "hours": {
+        "1": 82.6
+      }
+    },
+    "3113,4": {
+      "industry": "Sugar and confectionary product, fruit and vegetable preserving and specialty food mfg.",
+      "hours": {
+        "1": 89.1,
+        "2": 74.3,
+        "3": 78.2,
+        "4": 76.6
+      }
+    },
+    "31191": {
+      "industry": "Snack food mfg.",
+      "hours": {
+        "1": 70.7,
+        "2": 76.7,
+        "3": 68.5,
+        "4": 77.0
+      }
+    },
+    "31192": {
+      "industry": "Coffee and tea mfg.",
+      "hours": {
+        "1": 56.3,
+        "2": 62.2,
+        "3": 44.7,
+        "4": 47.0
+      }
+    },
+    "31193-9": {
+      "industry": "Other food mfg.",
+      "hours": {
+        "1": 69.2
+      }
+    },
+    "3121": {
+      "industry": "Beverage mfg.",
+      "hours": {
+        "1": 48.4,
+        "2": 57.8,
+        "3": 58.6,
+        "4": 59.6
+      }
+    },
+    "3122": {
+      "industry": "Tobacco mfg.",
+      "hours": {
+        "1": 116.4,
+        "2": 89.9,
+        "3": 89.9
+      }
+    },
+    "3131": {
+      "industry": "Fiber, yarn, and thread mills",
+      "hours": {
+        "1": 108.0
+      }
+    },
+    "3132": {
+      "industry": "Fabric mills",
+      "hours": {
+        "1": 108.7
+      }
+    },
+    "3133": {
+      "industry": "Textile and fabric finishing, and fabric coating mills",
+      "hours": {
+        "1": 102.0
+      }
+    },
+    "3141": {
+      "industry": "Textile furnishings mills",
+      "hours": {
+        "1": 53.4
+      }
+    },
+    "3149": {
+      "industry": "Other textile product mills",
+      "hours": {
+        "1": 63.5
+      }
+    },
+    "31511,9": {
+      "industry": "Hosiery and sock mills; and other apparel knitting mills",
+      "hours": {
+        "1": 118.6
+      }
+    },
+    "31521": {
+      "industry": "Cut and sew apparel contractors",
+      "hours": {
+        "1": 40.3
+      }
+    },
+    "31522": {
+      "industry": "Men's and boy's cut and sew apparel mfg.",
+      "hours": {
+        "1": 54.3
+      }
+    },
+    "31524": {
+      "industry": "Women's and girl's cut and sew apparel mfg.",
+      "hours": {
+        "1": 36.8
+      }
+    },
+    "31528": {
+      "industry": "Other cut and sew apparel mfg.",
+      "hours": {
+        "1": 40.5
+      }
+    },
+    "3159": {
+      "industry": "Apparel accessories and other apparel mfg.",
+      "hours": {
+        "1": 36.9
+      }
+    },
+    "3162": {
+      "industry": "Footwear mfg.",
+      "hours": {
+        "1": 40.5
+      }
+    },
+    "3169": {
+      "industry": "Other leather and allied product mfg.",
+      "hours": {
+        "1": 40.0
+      }
+    },
+    "3211": {
+      "industry": "Sawmills and wood preservation",
+      "hours": {
+        "1": 56.1,
+        "2": 49.7,
+        "3": 53.8,
+        "4": 54.0
+      }
+    },
+    "3212": {
+      "industry": "Veneer, plywood, and engineered wood product mfg.",
+      "hours": {
+        "1": 74.1,
+        "2": 62.8,
+        "3": 58.5,
+        "4": 55.7
+      }
+    },
+    "3219": {
+      "industry": "Other wood product mfg.",
+      "hours": {
+        "1": 50.3,
+        "2": 52.8,
+        "3": 61.2,
+        "4": 54.4
+      }
+    },
+    "32212": {
+      "industry": "Paper mills",
+      "hours": {
+        "1": 166.6,
+        "2": 168.0,
+        "3": 168.0,
+        "4": 168.0
+      }
+    },
+    "32213": {
+      "industry": "Paperboard mills",
+      "hours": {
+        "1": 165.9,
+        "2": 168.0,
+        "4": 168.0
+      }
+    },
+    "3222": {
+      "industry": "Converted paper product mfg.",
+      "hours": {
+        "1": 88.7,
+        "2": 91.7,
+        "3": 86.1,
+        "4": 91.6
+      }
+    },
+    "3231": {
+      "industry": "Printing and related support activities",
+      "hours": {
+        "1": 57.6,
+        "2": 60.8,
+        "3": 61.7,
+        "4": 55.9
+      }
+    },
+    "32411": {
+      "industry": "Petroleum refineries",
+      "hours": {
+        "1": 161.7,
+        "2": 168.0,
+        "3": 168.0,
+        "4": 168.0
+      }
+    },
+    "32412,9": {
+      "industry": "Paving, roofing, and all other petroleum and coal products mfg.",
+      "hours": {
+        "1": 59.9,
+        "2": 72.5,
+        "3": 94.1,
+        "4": 96.2
+      }
+    },
+    "32511": {
+      "industry": "Petrochemical mfg.",
+      "hours": {
+        "1": 160.2,
+        "2": 168.0,
+        "3": 158.9,
+        "4": 168.0
+      }
+    },
+    "325193": {
+      "industry": "Ethyl alcohol mfg.",
+      "hours": {
+        "1": 168.0,
+        "2": 168.0,
+        "3": 168.0,
+        "4": 168.0
+      }
+    },
+    "325194,9": {
+      "industry": "Gum, wood chemical, cyclic crude and intermediate, and all other basic organic chemical mfg.",
+      "hours": {
+        "1": 119.3,
+        "2": 119.6,
+        "3": 116.9,
+        "4": 123.0
+      }
+    },
+    "32512-8": {
+      "industry": "Industrial gas, synthetic organic dye and pigment, and other basic inorganic chemical mfg.",
+      "hours": {
+        "1": 137.5
+      }
+    },
+    "325211": {
+      "industry": "Plastics material and resin mfg.",
+      "hours": {
+        "1": 95.7,
+        "2": 110.5,
+        "3": 98.8,
+        "4": 109.9
+      }
+    },
+    "325212": {
+      "industry": "Synthetic rubber mfg.",
+      "hours": {
+        "1": 95.3,
+        "2": 160.4,
+        "3": 168.0,
+        "4": 94.0
+      }
+    },
+    "32522": {
+      "industry": "Artificial and synthetic fibers and filaments mfg.",
+      "hours": {
+        "1": 113.7,
+        "2": 164.6
+      }
+    },
+    "32531": {
+      "industry": "Fertilizer mfg.",
+      "hours": {
+        "1": 97.9,
+        "2": 113.6,
+        "3": 98.3,
+        "4": 107.2
+      }
+    },
+    "32532": {
+      "industry": "Pesticide and other agricultural chemical mfg.",
+      "hours": {
+        "1": 63.6,
+        "2": 67.8,
+        "3": 94.9,
+        "4": 88.7
+      }
+    },
+    "3254": {
+      "industry": "Pharmaceutical and medicine mfg.",
+      "hours": {
+        "1": 81.8,
+        "2": 72.0,
+        "3": 69.8,
+        "4": 77.7
+      }
+    },
+    "3255": {
+      "industry": "Paint, coating, and adhesive mfg.",
+      "hours": {
+        "1": 66.2,
+        "2": 71.4,
+        "3": 63.5,
+        "4": 77.3
+      }
+    },
+    "3256": {
+      "industry": "Soap, cleaning compound, and toilet preparation mfg.",
+      "hours": {
+        "1": 77.9,
+        "2": 67.8,
+        "3": 70.4,
+        "4": 71.6
+      }
+    },
+    "3259": {
+      "industry": "Other chemical product and preparation mfg.",
+      "hours": {
+        "1": 80.7,
+        "2": 78.4,
+        "3": 89.0,
+        "4": 72.8
+      }
+    },
+    "3261": {
+      "industry": "Plastics product mfg.",
+      "hours": {
+        "1": 96.1,
+        "2": 97.8,
+        "3": 96.5,
+        "4": 87.7
+      }
+    },
+    "32621": {
+      "industry": "Tire mfg.",
+      "hours": {
+        "1": 50.0,
+        "2": 71.6,
+        "3": 85.1,
+        "4": 88.2
+      }
+    },
+    "32622,9": {
+      "industry": "All other rubber product (excluding tires) mfg.",
+      "hours": {
+        "1": 81.3,
+        "2": 87.6,
+        "3": 82.1,
+        "4": 76.5
+      }
+    },
+    "3271": {
+      "industry": "Clay product and refractory mfg.",
+      "hours": {
+        "1": 68.6,
+        "2": 85.2,
+        "3": 104.1,
+        "4": 101.1
+      }
+    },
+    "3272": {
+      "industry": "Glass and glass product mfg.",
+      "hours": {
+        "1": 97.3,
+        "2": 85.6,
+        "3": 68.4,
+        "4": 108.9
+      }
+    },
+    "32731": {
+      "industry": "Cement mfg.",
+      "hours": {
+        "1": 168.0,
+        "2": 108.2,
+        "3": 162.8,
+        "4": 107.9
+      }
+    },
+    "32732-9": {
+      "industry": "Ready-mix concrete; concrete pipe, brick, and block; and other concrete mfg.",
+      "hours": {
+        "1": 52.0
+      }
+    },
+    "3274": {
+      "industry": "Lime and gypsum product mfg.",
+      "hours": {
+        "1": 134.5,
+        "2": 73.1,
+        "3": 72.1,
+        "4": 71.8
+      }
+    },
+    "3279": {
+      "industry": "Other nonmetallic mineral product mfg.",
+      "hours": {
+        "1": 60.9,
+        "2": 62.9,
+        "3": 54.4,
+        "4": 59.1
+      }
+    },
+    "3311,2": {
+      "industry": "Iron and steel mills and ferroalloy mfg.; and steel product mfg. from purchased steel",
+      "hours": {
+        "1": 90.7,
+        "2": 97.6,
+        "3": 93.6,
+        "4": 94.7
+      }
+    },
+    "3313": {
+      "industry": "Alumina and aluminum production and processing",
+      "hours": {
+        "1": 117.9,
+        "2": 100.8,
+        "3": 114.7,
+        "4": 141.8
+      }
+    },
+    "3314": {
+      "industry": "Nonferrous metal (except aluminum) production and processing",
+      "hours": {
+        "1": 90.7,
+        "2": 93.2,
+        "3": 104.5,
+        "4": 96.2
+      }
+    },
+    "3315": {
+      "industry": "Foundries",
+      "hours": {
+        "1": 89.1,
+        "2": 91.5,
+        "3": 78.8,
+        "4": 78.4
+      }
+    },
+    "3321,2,4-6": {
+      "industry": "Forging and stamping; cutlery, handtool, boiler, tank, shipping container, hardware, and spring and wire mfg.",
+      "hours": {
+        "1": 65.7,
+        "2": 72.1,
+        "3": 72.0,
+        "4": 70.9
+      }
+    },
+    "3323,7-9": {
+      "industry": "All other fabricated metal product mfg.",
+      "hours": {
+        "1": 58.4
+      }
+    },
+    "3331": {
+      "industry": "Agriculture, construction, and mining machinery mfg.",
+      "hours": {
+        "1": 56.0,
+        "2": 58.6,
+        "3": 52.0,
+        "4": 58.5
+      }
+    },
+    "3332": {
+      "industry": "Industrial machinery mfg.",
+      "hours": {
+        "1": 53.2,
+        "2": 51.9,
+        "3": 49.7,
+        "4": 54.4
+      }
+    },
+    "3333": {
+      "industry": "Commercial and service industry machinery mfg.",
+      "hours": {
+        "1": 68.5,
+        "2": 54.4,
+        "3": 45.1,
+        "4": 43.4
+      }
+    },
+    "3334": {
+      "industry": "Ventilation, heating, air-conditioning, and commercial refrigeration equipment mfg.",
+      "hours": {
+        "1": 56.8,
+        "2": 58.6,
+        "3": 54.2,
+        "4": 57.3
+      }
+    },
+    "3335": {
+      "industry": "Metalworking machinery mfg.",
+      "hours": {
+        "1": 60.2,
+        "2": 67.6,
+        "3": 66.8,
+        "4": 65.1
+      }
+    },
+    "3336": {
+      "industry": "Engine, turbine, and power transmission equipment mfg.",
+      "hours": {
+        "1": 65.7,
+        "2": 60.9,
+        "3": 60.3,
+        "4": 59.4
+      }
+    },
+    "3339": {
+      "industry": "Other general purpose machinery mfg.",
+      "hours": {
+        "1": 53.9,
+        "2": 58.6,
+        "3": 57.8,
+        "4": 61.0
+      }
+    },
+    "3341": {
+      "industry": "Computer and peripheral equipment mfg.",
+      "hours": {
+        "1": 65.4,
+        "2": 46.8,
+        "3": 47.0,
+        "4": 47.0
+      }
+    },
+    "3342": {
+      "industry": "Communications equipment mfg.",
+      "hours": {
+        "1": 43.3,
+        "2": 43.2,
+        "3": 42.1,
+        "4": 42.5
+      }
+    },
+    "3343,6": {
+      "industry": "Audio and video equipment mfg.; and manufacturing and reproducing magnetic and optical media",
+      "hours": {
+        "1": 53.9,
+        "2": 40.0,
+        "3": 40.0,
+        "4": 40.0
+      }
+    },
+    "334412,6-9": {
+      "industry": "Bare printed circuit board, electronic capacitor, and other electronic component mfg.",
+      "hours": {
+        "1": 51.0,
+        "2": 67.3,
+        "3": 62.5,
+        "4": 66.1
+      }
+    },
+    "334413": {
+      "industry": "Semiconductor and related device mfg.",
+      "hours": {
+        "1": 93.2,
+        "2": 101.6,
+        "3": 101.7,
+        "4": 74.2
+      }
+    },
+    "3345": {
+      "industry": "Navigational, measuring, electromedical, and control instruments mfg.",
+      "hours": {
+        "1": 55.3,
+        "2": 48.6,
+        "3": 52.7,
+        "4": 47.7
+      }
+    },
+    "3351": {
+      "industry": "Electric lighting equipment mfg.",
+      "hours": {
+        "1": 50.3,
+        "2": 47.1,
+        "3": 45.2,
+        "4": 62.9
+      }
+    },
+    "3352": {
+      "industry": "Household appliance mfg.",
+      "hours": {
+        "1": 87.5,
+        "2": 71.3,
+        "3": 103.4,
+        "4": 68.7
+      }
+    },
+    "3353-9": {
+      "industry": "Electrical equipment and component mfg.",
+      "hours": {
+        "1": 65.4
+      }
+    },
+    "336111": {
+      "industry": "Automobile mfg.",
+      "hours": {
+        "1": 49.1
+      }
+    },
+    "336112": {
+      "industry": "Light truck and utility vehicle mfg.",
+      "hours": {
+        "1": 117.5
+      }
+    },
+    "33612": {
+      "industry": "Heavy duty truck mfg.",
+      "hours": {
+        "1": 99.4,
+        "2": 45.2,
+        "4": 77.4
+      }
+    },
+    "3362": {
+      "industry": "Motor vehicle body and trailer mfg.",
+      "hours": {
+        "1": 47.8,
+        "2": 44.1,
+        "3": 44.4,
+        "4": 44.8
+      }
+    },
+    "3363": {
+      "industry": "Motor vehicle parts mfg.",
+      "hours": {
+        "1": 85.5,
+        "2": 77.9,
+        "3": 76.0,
+        "4": 73.6
+      }
+    },
+    "3364": {
+      "industry": "Aerospace product and parts mfg.",
+      "hours": {
+        "1": 76.4,
+        "2": 83.5,
+        "3": 73.5,
+        "4": 75.7
+      }
+    },
+    "3365-9": {
+      "industry": "Railroad rolling stock, ship, boat, and other transportation equipment mfg.",
+      "hours": {
+        "1": 59.7
+      }
+    },
+    "3371": {
+      "industry": "Household and institutional furniture and kitchen cabinet mfg.",
+      "hours": {
+        "1": 42.1,
+        "2": 48.3,
+        "3": 42.9,
+        "4": 43.6
+      }
+    },
+    "3372": {
+      "industry": "Office furniture (incl. fixtures) mfg.",
+      "hours": {
+        "1": 57.2,
+        "2": 44.9,
+        "3": 47.4,
+        "4": 44.0
+      }
+    },
+    "3379": {
+      "industry": "Other furniture related product mfg.",
+      "hours": {
+        "1": 42.9,
+        "2": 39.9
+      }
+    },
+    "3391": {
+      "industry": "Medical equipment and supplies mfg.",
+      "hours": {
+        "1": 59.3,
+        "2": 51.5,
+        "3": 52.6,
+        "4": 54.1
+      }
+    },
+    "33991-3": {
+      "industry": "Jewelry, silverware, sporting and athletic goods, and doll, toy and game mfg.",
+      "hours": {
+        "1": 47.1,
+        "2": 40.5,
+        "3": 36.5,
+        "4": 49.7
+      }
+    },
+    "33994-5": {
+      "industry": "Office supplies (except paper) and sign mfg.",
+      "hours": {
+        "1": 49.1,
+        "2": 43.5,
+        "3": 43.8,
+        "4": 52.0
+      }
+    },
+    "33999": {
+      "industry": "All other miscellaneous mfg.",
+      "hours": {
+        "1": 72.5,
+        "2": 52.8,
+        "3": 45.6,
+        "4": 45.9
+      }
+    },
+    "31-33 1/": {
+      "industry": "All manufacturing",
+      "hours": {
+        "2": 65.4,
+        "3": 65.4,
+        "4": 66.1
+      }
+    },
+    "3112": {
+      "industry": "Grain and oilseed milling",
+      "hours": {
+        "2": 113.0,
+        "3": 112.4,
+        "4": 123.1
+      }
+    },
+    "3115": {
+      "industry": "Dairy product mfg.",
+      "hours": {
+        "2": 113.3,
+        "3": 93.4,
+        "4": 92.8
+      }
+    },
+    "3116": {
+      "industry": "Animal slaughtering and processing",
+      "hours": {
+        "2": 66.6,
+        "3": 70.9,
+        "4": 68.4
+      }
+    },
+    "31193,4,9": {
+      "industry": "Flavoring syrup and concentrate; seasoning and dressing; and all other food mfg.",
+      "hours": {
+        "2": 74.8,
+        "3": 74.7,
+        "4": 78.4
+      }
+    },
+    "313": {
+      "industry": "Textile mills mfg.",
+      "hours": {
+        "2": 87.3,
+        "3": 83.2,
+        "4": 101.4
+      }
+    },
+    "314": {
+      "industry": "Textile product mills mfg.",
+      "hours": {
+        "2": 44.6,
+        "3": 39.9,
+        "4": 52.3
+      }
+    },
+    "315": {
+      "industry": "Apparel mfg.",
+      "hours": {
+        "2": 43.3,
+        "3": 56.7,
+        "4": 40.2
+      }
+    },
+    "316": {
+      "industry": "Leather and allied product mfg.",
+      "hours": {
+        "2": 50.8,
+        "3": 51.3,
+        "4": 50.6
+      }
+    },
+    "32512,3,8": {
+      "industry": "Industrial gases; synthetic dye and pigment; and other basic inorganic chemical mfg.",
+      "hours": {
+        "2": 137.2,
+        "3": 127.7,
+        "4": 130.0
+      }
+    },
+    "32732,3,9": {
+      "industry": "Ready-mix concrete; concrete pipe, brick, and block; and other concrete product mfg.",
+      "hours": {
+        "2": 57.3,
+        "3": 64.0,
+        "4": 58.3
+      }
+    },
+    "3323": {
+      "industry": "Architectural and structural metals mfg.",
+      "hours": {
+        "2": 51.4,
+        "3": 50.7,
+        "4": 52.1
+      }
+    },
+    "3327": {
+      "industry": "Machine shops; turned product; and screw, nut and bolt mfg.",
+      "hours": {
+        "2": 56.4,
+        "3": 55.6,
+        "4": 56.7
+      }
+    },
+    "3328": {
+      "industry": "Coating, engraving, heat treating and allied activiites mfg.",
+      "hours": {
+        "2": 77.8,
+        "3": 84.8,
+        "4": 73.6
+      }
+    },
+    "33291": {
+      "industry": "Metal valve mfg.",
+      "hours": {
+        "2": 60.6,
+        "3": 65.0,
+        "4": 82.2
+      }
+    },
+    "332991": {
+      "industry": "Ball and roller bearing mfg.",
+      "hours": {
+        "2": 78.6,
+        "3": 120.0,
+        "4": 75.9
+      }
+    },
+    "332992-4": {
+      "industry": "Small arms ammunition, ammunition, small arms, ordnance and ordnance accessories mfg.",
+      "hours": {
+        "2": 75.9,
+        "3": 71.5,
+        "4": 89.5
+      }
+    },
+    "332996,9": {
+      "industry": "Fabricated pipe and pipe fitting and all other miscellaneous fabricated metal product mfg.",
+      "hours": {
+        "2": 47.2,
+        "3": 54.6,
+        "4": 55.5
+      }
+    },
+    "3353": {
+      "industry": "Electrical equipment mfg.",
+      "hours": {
+        "2": 48.0,
+        "3": 48.8,
+        "4": 46.1
+      }
+    },
+    "33591": {
+      "industry": "Battery mfg.",
+      "hours": {
+        "2": 59.8,
+        "3": 168.0
+      }
+    },
+    "33592": {
+      "industry": "Communication and energy wire and cable mfg.",
+      "hours": {
+        "2": 124.0,
+        "3": 136.5,
+        "4": 140.9
+      }
+    },
+    "33593,9": {
+      "industry": "Wiring device and all other electrical equipment and component mfg.",
+      "hours": {
+        "2": 53.4,
+        "3": 54.0,
+        "4": 69.4
+      }
+    },
+    "336110": {
+      "industry": "Automobile and light duty motor behicle mfg.",
+      "hours": {
+        "2": 100.1,
+        "3": 101.5,
+        "4": 107.8
+      }
+    },
+    "3365,6,9": {
+      "industry": "Railroad rolling stock; ship and boat building; and other transportation equipment mfg.",
+      "hours": {
+        "2": 50.8,
+        "3": 49.7,
+        "4": 54.6
+      }
+    }
+  },
+  "classes": {
+    "20.1": {
+      "activity": "Manufacture of Grain and Grain Mill Products",
+      "class_life": 17.0
+    },
+    "20.2": {
+      "activity": "Manufacture of Sugar and Sugar Products",
+      "class_life": 18.0
+    },
+    "20.3": {
+      "activity": "Manufacture of Vegetable Oils and Vegetable Oil Products",
+      "class_life": 18.0
+    },
+    "20.4": {
+      "activity": "Manufacture of Other Food and Kindred Products",
+      "class_life": 12.0
+    },
+    "20.5": {
+      "activity": "Manufacture of Food and Beverages\u2014Special Handling Devices",
+      "class_life": 4.0
+    },
+    "21.0": {
+      "activity": "Manufacture of Tobacco and Tobacco Products",
+      "class_life": 15.0
+    },
+    "22.1": {
+      "activity": "Manufacture of Knitted Goods",
+      "class_life": 7.5
+    },
+    "22.2": {
+      "activity": "Manufacture of Yarn, Thread, and Woven Fabric",
+      "class_life": 11.0
+    },
+    "22.4": {
+      "activity": "Manufacture of Textile Yarns",
+      "class_life": 8.0
+    },
+    "22.5": {
+      "activity": "Manufacture of Nonwoven Fabrics",
+      "class_life": 10.0
+    },
+    "23.0": {
+      "activity": "Manufacture of Apparel and Other Finished Products",
+      "class_life": 9.0
+    },
+    "24.4": {
+      "activity": "Manufacture of Wood Products, and Furniture",
+      "class_life": 10.0
+    },
+    "26.1": {
+      "activity": "Manufacture of Pulp and Paper",
+      "class_life": 13.0
+    },
+    "26.2": {
+      "activity": "Manufacture of Converted Paper, Paperboard, and Pulp Products",
+      "class_life": 10.0
+    },
+    "28.0": {
+      "activity": "Manufacture of Chemicals and Allied Products",
+      "class_life": 9.5
+    },
+    "30.1": {
+      "activity": "Manufacture of Rubber Products",
+      "class_life": 14.0
+    },
+    "30.11": {
+      "activity": "Manufacture of Rubber Products\u2014Special Tools and Devices",
+      "class_life": 4.0
+    },
+    "30.2": {
+      "activity": "Manufacture of Finished Plastic Products",
+      "class_life": 11.0
+    },
+    "30.21": {
+      "activity": "Manufacture of Finished Plastic Products\u2014Special Tools",
+      "class_life": 3.5
+    },
+    "31.0": {
+      "activity": "Manufacture of Leather and Leather Products",
+      "class_life": 11.0
+    },
+    "32.1": {
+      "activity": "Manufacture of Glass Products",
+      "class_life": 14.0
+    },
+    "32.11": {
+      "activity": "Manufacture of Glass Products\u2014Special Tools",
+      "class_life": 2.5
+    },
+    "32.2": {
+      "activity": "Manufacture of Cement",
+      "class_life": 20.0
+    },
+    "32.3": {
+      "activity": "Manufacture of Other Stone and Clay Products",
+      "class_life": 15.0
+    },
+    "33.2": {
+      "activity": "Manufacture of Primary Nonferrous Metals",
+      "class_life": 14.0
+    },
+    "33.21": {
+      "activity": "Manufacture of Primary Nonferrous Metals\u2014Special Tools",
+      "class_life": 6.5
+    },
+    "33.3": {
+      "activity": "Manufacture of Foundry Products",
+      "class_life": 14.0
+    },
+    "33.4": {
+      "activity": "Manufacture of Primary Steel Mill Products",
+      "class_life": 15.0
+    },
+    "34.0": {
+      "activity": "Manufacture of Fabricated Metal Products",
+      "class_life": 12.0
+    },
+    "34.01": {
+      "activity": "Manufacture of Fabricated Metal Products\u2014Special Tools",
+      "class_life": 3.0
+    },
+    "35.0": {
+      "activity": "Manufacture of Electrical and Non-Electrical Machinery and Other Mechanical Products",
+      "class_life": 10.0
+    },
+    "36.0": {
+      "activity": "Manufacture of Electronic Components, Products, and Systems",
+      "class_life": 6.0
+    },
+    "37.11": {
+      "activity": "Manufacture of Motor Vehicles",
+      "class_life": 12.0
+    },
+    "37.12": {
+      "activity": "Manufacture of Motor Vehicles\u2014Special Tools",
+      "class_life": 3.0
+    },
+    "37.2": {
+      "activity": "Manufacture of Aerospace Products",
+      "class_life": 10.0
+    },
+    "37.41": {
+      "activity": "Manufacture of Locomotives",
+      "class_life": 11.5
+    },
+    "37.42": {
+      "activity": "Manufacture of Railroad Cars",
+      "class_life": 12.0
+    },
+    "39.0": {
+      "activity": "Manufacture of Athletic, Jewelry, and Other Goods",
+      "class_life": 12.0
+    }
+  }
+}

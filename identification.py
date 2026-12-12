@@ -166,5 +166,9 @@ def compatible_passages(project, rows):
         return rows
     def applicable(row):
         text = (row['title']+' '+row['text']).casefold()
+        if row.get('kind','').startswith('Industrial installation') and route in ('grinding','milling'):
+            from benchmarks import product_match
+            return (product_match(product,text) and bool(re.search(r'\b(?:grind\w*|mill\w*)\b',text))
+                    and not re.search(r'\b(?:precipitated|precipitation)\b',text))
         return product.casefold() in text or (feed.casefold() in text and route in text)
     return [row for row in rows if applicable(row)]

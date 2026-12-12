@@ -9,6 +9,7 @@ import os
 import time
 import requests
 from cache_store import cached
+from industry_sources import installations, archived
 
 TIMEOUT = (4, 12)
 
@@ -323,10 +324,11 @@ def _queries(project, extra):
                 f'{project} Oman trade statistics EU GCC product price per tonne']
     if extra.lower().startswith('commercial plant annual production capacity'):
         product=' '.join(re.findall(r'[\w-]+',project)[:8])
+        context=extra.partition('|')[2].removeprefix('retry ').strip()
         return [f'{product} Oman annual production capacity',
-                f'{product} Oman annual capacity site:opaz.gov.om',
-                f'{product} Oman annual production site:fm.gov.om',
-                f'{product} production plant annual capacity']
+                f'{product} annual production site:fm.gov.om',
+                f'{product} {context} equipment manufacturer rated output per hour',
+                f'{product} {context} plant feasibility study design throughput per day']
     if extra.startswith('techno economic scheduled'):
         return [q, f'{project} "plant life" "operating hours" feasibility study',
                 f'{project} "project lifetime" production site:gov OR site:edu']
@@ -350,13 +352,14 @@ def _collect(project, extra='', deep=False):
         jobs.append((bing_feed, academic))
         if extra.startswith('commercial plant'):
             jobs.insert(0,(industry_news,project))
+            jobs.insert(0,(installations,project))
     if design or os.getenv('OPENALEX_API_KEY'):
         jobs.append((scholarly, academic))
     out, errors = [], []
-    pool = ThreadPoolExecutor(max_workers=min(9, len(jobs)))
+    pool = ThreadPoolExecutor(max_workers=min(10, len(jobs)))
     futures = {pool.submit(fn, query): (fn.__name__, query) for fn, query in jobs}
     try:
-        deadline = 10 if design else 24
+        deadline = 3 if '|retry ' in extra else 10 if design else 24
         for future in as_completed(futures, timeout=deadline):
             name, query = futures[future]
             try:
@@ -374,6 +377,9 @@ def _collect(project, extra='', deep=False):
                 errors.append(f'{name} ({query}): deadline reached; other results retained')
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+    if extra.startswith('commercial plant annual production capacity'):
+        refreshed={r['url'] for r in out if r['kind'].startswith('Industrial installation')}
+        out.extend({**r,'topic':'question'} for r in archived(project) if r['url'] not in refreshed)
     # Preserve distinct excerpts from a page; they may contain separate facts.
     seen, unique = set(), []
     terms=set(re.findall(r'[a-z]{3,}',project.casefold()))-{'production','plant','manufacturing','project'}
@@ -387,7 +393,7 @@ def _collect(project, extra='', deep=False):
         financial_fact=bool(re.search(r'(?:\b(?:OMR|USD|EUR)\b|[$€]|\d\s*(?:kWh|MWh|%))',row['text'],re.I))
         asks_capacity='capacity' in extra.casefold()
         asks_finance=bool(re.search(r'cost|investment|tariff|price|benchmark',extra,re.I))
-        return (-len(terms & words), not official,
+        return (not row['kind'].startswith('Industrial installation'), -len(terms & words), not official,
                 not ((asks_capacity and capacity_fact) or (asks_finance and financial_fact)),
                 row['kind']!='Official page excerpt',row['url'],row['text'])
     for record in sorted(out, key=priority):
@@ -405,7 +411,7 @@ def context(sources, topics=None):
 
 def collect(project, extra='', deep=False):
     """Cache successful live-search snapshots; failures never enter the cache."""
-    key = ['research-v711b', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
+    key = ['research-v711c', str(project).strip().casefold(), str(extra).strip().casefold(), bool(deep)]
     return cached('research', key, lambda: _collect(project, extra, deep))
 
 

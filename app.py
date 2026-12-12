@@ -12,6 +12,7 @@ from evidence_selection import COSTS, relevant, hydrate_passages
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
 from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable
 from cache_store import cached
+from benchmarks import industry_estimates, throughput, RATE
 from design_research import design_observation, restore_snapshot, operating_evidence
 from identification import identify, name_parts, project_evidence, compatible_passages, log
 st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
@@ -352,12 +353,13 @@ if S.step==0:
     topics=['industrial product classification feedstock manufacturing routes applications',
             'commercial plant annual production capacity',
             'techno economic scheduled operating hours plant lifetime utilization']
-    query,feed,_=name_parts(project.strip())
+    query,feed,route=name_parts(project.strip())
+    topics[1]+=f' | {feed} {route}'
     def safe_project_search(topic):
-     try:return collect(query if feed and topic==topics[1] else project.strip(),extra=topic)
+     try:return collect(query if topic==topics[1] else project.strip(),extra=topic)
      except Exception as exc:return [],[str(exc)]
     cache_key=' '.join(project.casefold().split())
-    snapshot=cached('completed_project_v711_recovery',cache_key,lambda:None)
+    snapshot=cached('completed_project_v711_numeric',cache_key,lambda:None)
     if snapshot:
      groups,result=restore_snapshot(snapshot,register_evidence)
      project_rows=project_evidence(project,groups)
@@ -377,9 +379,12 @@ if S.step==0:
        log.warning('identity provider requests=%d cache_hits=%d rate_limits=%d',*(counts.get(k,0)-before.get(k,0) for k in ('http_requests','cache_hits','rate_limits')))
      previous={k:S.get('definition_'+k) for k in ('sector','product','unit')}
      result=identify(project.strip(),project_rows,request_identity,previous)
-     if result['product'].casefold()!=query.casefold() and 'product' not in result.get('inferred_defaults',[]):
+     rate_found=any(RATE.search(row['text']) or re.search(r'\bannual\b.{0,60}\bcapacity\b.{0,30}\d',row['text'],re.I)
+                    for row in compatible_passages(project,groups[1]))
+     if (result['product'].casefold()!=query.casefold() or not rate_found) and 'product' not in result.get('inferred_defaults',[]):
       try:
-       records,errors=collect(result['product'],extra=topics[1])
+       scope=' '.join(result.get('feedstock',[])[:2]+result.get('routes',[])[:1])[:150]
+       records,errors=collect(result['product'],extra=topics[1].split('|')[0]+'|retry '+scope)
        groups[1]+=register_evidence(records,errors)
        project_rows=list({r['id']:r for r in project_rows+groups[1][:5]}.values())
       except Exception as exc:
@@ -388,7 +393,6 @@ if S.step==0:
      if isinstance(result.get(field),dict):
       result[field]={k:result[field].get(k) for k in ('value','unit','basis','passage_id')}
     S['definition_research_batch']=(project.strip(),groups,project_rows,result)
-    S['definition_research_seconds']=monotonic()-started
     if not project_rows:
      st.warning('No public excerpts were retrieved. Numerical project evidence is unavailable.')
     for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
@@ -444,8 +448,12 @@ if S.step==0:
     capacity_rows,operating_rows=[],[]
     selected=[]
    eligible=compatible_passages(subject,list({r['id']:r for r in capacity_rows+selected+operating_rows}.values()))
-   baseline=capacity_from_excerpt(product.strip() or subject,unit,eligible)
-   recommendations=operating_evidence(product,eligible)
+   # Prefer identifiable equipment and producer records to aggregators and headlines.
+   primary=[r for r in eligible if r.get('kind','').startswith('Industrial installation') or
+            re.match(r'^https://[\w.-]+\.gov\.om/',r['url'])]
+   baseline=capacity_from_excerpt(product.strip() or subject,unit,primary) or capacity_from_excerpt(product.strip() or subject,unit,eligible)
+   recommendations=industry_estimates(subject,result)
+   recommendations.update(operating_evidence(product,eligible))
    if baseline and evidence(baseline):
     recommendations['capacity']={**baseline,'status':'Published Oman comparator' if baseline['local'] else 'Published international comparator'}
    try:
@@ -460,6 +468,7 @@ if S.step==0:
     match=[row for row in evidence(raw) if row['id'] in {item['id'] for item in selected}]
     validated=design_observation(key,raw,target,compatible_passages(subject,match),product)
     if validated and number(validated,key) is not None and str(raw.get('basis','')).strip():
+     if key=='capacity' and baseline and any(row['id'] in baseline['source_ids'] for row in primary):continue
      value=validated['value']
      if key=='hours' and not 1<=value<=8760:continue
      if key=='utilization' and not 0<value<=1:continue
@@ -469,20 +478,27 @@ if S.step==0:
       if recommendations.get('capacity',{}).get('local') and not local:continue
      recommendations[key]={**raw,**validated,'status':'Source-linked benchmark — confirm applicability'}
    if 'capacity' not in recommendations:
-    st.info('No matching annual output was verified. Capacity remains editable. Input quantities and unrelated processes are excluded.')
-   method_url='https://www.nrel.gov/docs/fy15osti/62402.pdf#page=17'
-   for key,value,reason in (
-      ('hours',8760,'Continuous-operation scheduling proxy: 7,884 net on-stream hours ÷ 90% availability = 8,760 gross scheduled hours. Edit for the intended shift schedule.'),
-      ('utilization',.90,'NREL Table 1 uses a 90% on-stream basis. Use it once as a proxy for effective annual output utilization. Verify availability, throughput and demand.'),
-      ('years',30,'NREL Table 1 models a 30-year plant life. Confirm equipment renewal, land tenure and the investor’s study horizon.')):
-    recommendations.setdefault(key,{'value':value,'basis':reason,'status':'Reference screening assumption — approval required',
-                                    'links':[method_url]})
+    rate=throughput(product,unit,eligible,recommendations.get('hours'))
+    if rate:recommendations['capacity']=rate
+    else:st.info('No matching annual output or usable equipment rate was verified. Capacity remains editable.')
+   capacity_item=recommendations.get('capacity')
+   if capacity_item:
+    origin=next((r for r in eligible if r['id'] in capacity_item.get('source_ids',[])),None)
+    if origin:
+     capacity_item['basis']+=f" Source: {origin['kind']}. Confirm the feedstock and final product grade before sizing."
+     if baseline and capacity_item['quote']==baseline['quote']:
+      capacity_item['basis']+=f" {origin['title']}. Use one comparable installation or phase as the initial scale."
+   recommendations.setdefault('utilization',{'value':.90,'status':'Reference screening assumption — approval required',
+      'basis':'NREL Table 1 uses a 90% on-stream basis. Confirm utilization in Economic Assessment.',
+      'links':['https://www.nrel.gov/docs/fy15osti/62402.pdf#page=17']})
+   S['definition_research_seconds']=monotonic()-started
    S['definition_recommendations']={'signature':signature,'values':recommendations}
-   log.warning('project evidence supported=%s selected=%d', [k for k,v in recommendations.items() if v.get('source_ids')],len(selected))
+   log.warning('project evidence sources=%d eligible=%d basis=%s',len(selected),len(eligible),
+               {k:v['status'] for k,v in recommendations.items()})
    if (batch and 'inferred_defaults' not in result and isinstance(result.get('overview'),str) and result['overview'].strip()
-       and all(recommendations.get(k,{}).get('source_ids') for k in ('capacity','hours','years'))
+       and all(recommendations.get(k,{}).get('source_ids') or recommendations.get(k,{}).get('links') for k in ('capacity','hours','years'))
        and all(batch[3].get(k) for k in ('sector','product','unit'))):
-    cached('completed_project_v711_recovery',cache_key,lambda:[groups,result])
+    cached('completed_project_v711_numeric',cache_key,lambda:[groups,result])
   for key,item in recommendations.items():
    if S.get('definition_'+key) is None or S.get('definition_ai_applied',{}).get(key)==S.get('definition_'+key):
     value=item['value']
@@ -518,8 +534,8 @@ if S.step==0:
     st.metric('AI recommendation',recommended)
     if item.get('basis','').startswith('Conceptual'):
      st.caption(item['basis'])
-    if item.get('status','').startswith('Reference screening'):
-     st.caption('Generic screening assumption. Confirm for this project.')
+    if item:st.caption(item['status'])
+    elif suggested:st.caption('No compatible published figure or industry benchmark was found.')
     canonical_key='definition_'+key
     # Keep the canonical value alive while Streamlit retires hidden widgets.
     S[canonical_key]=S.get(canonical_key)

@@ -6,3 +6,4 @@ ddgs>=9,<10
 pypdf>=5,<7
 
 reportlab>=4,<5
+lxml>=5,<7
