@@ -935,6 +935,7 @@ elif S.step==4:
          'completed_batches':list(previous.get('completed_batches',[])),
          'approved_keys':list(previous.get('approved_keys',[])),
          'benchmarks':list(previous.get('benchmarks',[])),
+         'equipment_item_costs':dict(previous.get('equipment_item_costs',{})),
          'adopted':False}
   retained=resolve_draft(state,{**proposed,**seed})
   groups=(
@@ -949,7 +950,12 @@ elif S.step==4:
   # Fixed scheduling order and evidence already retrieved by the investment stage.
   queue=list(groups)
   retried=set()
+  import time
+  deadline=time.monotonic()+45
   while queue:
+   if time.monotonic()>deadline:
+    state['paused']='Research time budget reached. Resume to calculate remaining inputs.'
+    break
    batch,fields=queue.pop(0)
    retained=resolve_draft(state,{**proposed,**state['seed']})
    keys=[key for key in fields if key in expected and key not in retained and key not in state['seed']]
@@ -957,11 +963,11 @@ elif S.step==4:
    if not keys:continue
    patterns=[COSTS.get(key,key.replace('_',' ')) for key in keys]
    equipment_names=' '.join(str(m.get('equipment','')) for m in route.get('equipment_schedule',[]) if isinstance(m,dict))
-   fresh=research(' '.join([S.site, batch.replace('_',' '), ' '.join(k.replace('_',' ') for k in keys), equipment_names[:250], 'industrial cost benchmark numerical capacity price']))
-   excerpts=relevant(list(fresh)+[r for r in S.sources if r['id'] not in {v['id'] for v in fresh}],patterns,8)
+   # Reuse evidence collected by preceding stages rather than searching every parameter.
    if len(keys)>1:
     queue[0:0]=[(batch,[k]) for k in keys]
     continue
+   excerpts=relevant(list(S.sources),patterns,8)
    k=keys[0]
    schema='method:direct,value,unit,basis; not_applicable:true only if inactive'
    if k in FACTORS:
@@ -972,7 +978,7 @@ elif S.step==4:
    elif k=='equipment':
     schema='method:equipment_items,unit:OMR,basis,items:[{name,count,unit_cost_omr,basis}] for bare equipment'
    elif k in ('energy','water','gas'):
-    schema='operands:{'+k+':{basis,numerator,denominator}}; each operand {value,unit,basis,assumption:true} or passage_id for evidence'
+    schema='method:direct,value,unit,basis; explain consumption per product unit; not_applicable:true only if inactive'
    if k=='equipment' and route.get('equipment_schedule'):
     schedule=route['equipment_schedule']
     item_costs=state.setdefault('equipment_item_costs',dict(previous.get('equipment_item_costs',{})))
@@ -983,11 +989,12 @@ elif S.step==4:
       if count<=0:raise RuntimeError('Invalid approved equipment count.')
       item_id=f'{index}:{name}:{count}:{machine.get("basis","")}'
       if item_id in item_costs:continue
-      sources=research(f'{name} {str(machine.get("basis",""))[:150]} bare equipment purchase price benchmark')
+      if time.monotonic()>deadline:raise RuntimeError('Research time budget reached; resume remaining equipment.')
+      sources=relevant(list(S.sources),[name,'equipment purchase price','capital cost'],3)
       question=(f'COMPACT INVESTMENT. {S.project[:100]}; {S.capacity:g} {S.unit}/year. '
                 f'Estimate one {name[:100]} sized for {str(machine.get("basis",""))[:200]}. '
                 'Return JSON {unit_cost_omr:number,basis:string}. Explain price proxy and currency conversion. '
-                'Hypothetical only, no invented published citations; omit if unsupported.')
+                'Use a reasonable preliminary engineering price proxy if no exact quote exists; no invented published citations.')
       item=ask_screening(question,sources)
       value=item.get('unit_cost_omr')
       if type(value) not in (int,float) or not math.isfinite(value) or value<=0 or not str(item.get('basis','')).strip():
@@ -1004,7 +1011,7 @@ elif S.step==4:
    prompt=(f'COMPACT INVESTMENT. {S.project[:160]}; {S.site[:80]}; {S.capacity:g} {S.unit}/year. '
            f'Request {k} ({expected[k]}). Equipment: {equipment_names[:250]}. '
            f'JSON: parameters:{{{k}:{{{schema}}}}}; observations:{{{k}:{{value,unit,passage_id,basis}}}}. '
-           'Use actual source units for observations. Assumptions are hypothetical, never published facts. Omit unsupported values.')
+           'Use actual source units for observations. If exact evidence is missing, use a reasoned engineering screening assumption with calculation basis. Never invent published facts.')
    try:
     payload=ask_screening(prompt,excerpts)
    except RequestTooLarge as exc:
