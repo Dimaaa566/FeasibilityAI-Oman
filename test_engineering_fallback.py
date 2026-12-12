@@ -280,3 +280,43 @@ def test_invalid_group_completion_splits_into_single_inputs(monkeypatch):
     assert any('Return JSON parameters keyed by input' in p for p in calls)
     assert any('Request installation (' in p for p in calls)
     assert app.session_state['investment_draft']['recipes']['installation']['rate']==0.2
+
+
+def test_general_screening_costs_transfer_to_economics():
+    from streamlit.testing.v1 import AppTest
+    from pathlib import Path
+    from economics import calculate
+    import math
+    # Synthetic quantities and prices, independent of any live market assertion.
+    values=dict(capacity=1000,utilization=.8,hours=8000,years=20,equipment=2000,
+        land_capital=0,contingency=.1,import_share=.5,raw=10,logistics=2,
+        other=1,waste=1,energy=20,tariff=.03,water=.2,water_price=.5,
+        gas=1,gas_price=.1,labor=2000,land=100,price=30,
+        byproduct=0,customs=.05,vat=.05,vat_recovery=.8,tax=.15,
+        tax_holiday=0,debt_share=.5,interest=.05,loan_years=10,discount=.1)
+    basis={k:{'value':v,'status':'Synthetic test fixture','basis':'Test only','links':[]} for k,v in values.items()}
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')),default_timeout=30)
+    for k,v in dict(step=4,project='Synthetic unfamiliar industrial model',
+                    capacity=1000,unit='tonne',site='Test location',route='Test route',
+                    done={'investment_v588':basis},
+                    investment_draft={'seed':{},'recipes':{},'calculations':{},'approved_keys':[],
+                                      'general_screening':True}).items():
+        app.session_state[k]=v
+    app.run()
+    assert not app.exception
+    next(b for b in app.button if b.label=='Adopt preliminary screening estimates').click().run()
+    assert not app.exception
+    approve=next(b for b in app.button if b.label=='Approve assumptions & continue')
+    assert not approve.disabled
+    approve.click().run()
+    assert not app.exception
+    assert app.session_state['step']==5
+    a=app.session_state['a']
+    for key,value in dict(installation=600,construction=500,infrastructure=400,
+                          engineering=300,maintenance=80,overhead=400).items():
+        assert math.isclose(a[key],value)
+    m,_=calculate(a)
+    assert math.isclose(m['Annual variable OPEX (OMR)'],800*14.8)
+    assert math.isclose(m['Annual fixed OPEX (OMR)'],2580)
+    assert math.isclose(a['working_capital'],(800*14.8+2580)/12)
+    assert m['TCI (OMR)']>3800
