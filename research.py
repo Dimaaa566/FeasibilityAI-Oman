@@ -313,6 +313,8 @@ def osti(query, subject):
 
 def _queries(project, extra):
     q = f'{project} {extra}'.strip()
+    if extra.startswith('engineering stage '):
+        return [project+' '+extra.removeprefix('engineering stage ')]
     if 'greenfield commercial manufacturing' in extra.lower():
         return [f'{project} production process technologies', f'{project} process flow equipment', f'{project} technology alternatives review']
     if 'industrial zones' in extra.lower() or 'industrial estates' in extra.lower():
@@ -336,6 +338,8 @@ def _queries(project, extra):
 
 def _collect(project, extra='', deep=False):
     academic = f'{project} production process technology' if 'greenfield commercial manufacturing' in extra.lower() else f'{project} {extra}'
+    if extra.startswith('engineering stage '):
+        academic=project+' '+extra.removeprefix('engineering stage ').split(' commercial equipment')[0][:100]
     jobs = [(web, query) for query in _queries(project, extra)] + [(crossref, academic)]
     technical_topics = ('equipment installed capital','greenfield commercial manufacturing','operating costs')
     if any(topic in extra.lower() for topic in technical_topics):
@@ -353,13 +357,13 @@ def _collect(project, extra='', deep=False):
         if extra.startswith('commercial plant'):
             jobs.insert(0,(industry_news,project))
             jobs.insert(0,(installations,project))
-    if design or os.getenv('OPENALEX_API_KEY'):
+    if design or extra.startswith('engineering stage ') or os.getenv('OPENALEX_API_KEY'):
         jobs.append((scholarly, academic))
     out, errors = [], []
     pool = ThreadPoolExecutor(max_workers=min(10, len(jobs)))
     futures = {pool.submit(fn, query): (fn.__name__, query) for fn, query in jobs}
     try:
-        deadline = 3 if '|retry ' in extra else 10 if design else 24
+        deadline = 3 if '|retry ' in extra else 8 if extra.startswith('engineering stage ') else 10 if design else 24
         for future in as_completed(futures, timeout=deadline):
             name, query = futures[future]
             try:

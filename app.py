@@ -231,7 +231,7 @@ def run_once(key,fn):
   return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
   try:
-   S.done[key]=cached('stage',['quota-batch-1',key,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
+   S.done[key]=cached('stage',['quota-batch-1',key,S.done.get('engineering',{}).get('selected_route') if key=='investment_v588' else None,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
   except Exception as e:
    S[key+'_error']=str(e)
@@ -275,7 +275,7 @@ def show(m):
 def reset_downstream():
  S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.1.1')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2')
 st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
  st.header('Assessment progress')
@@ -586,6 +586,10 @@ if S.step==0:
   definition={'sector':sector.strip(),'name':project.strip(),'product':product.strip(),'unit':unit.strip(),
               'starting_template':S.get('active_definition_template'),
               'preferred_location':preferred.strip(),'budget':budget,'approved_inputs':approved}
+  if S.get('definition_identified_name')==project.strip():
+   definition.update(feedstock=S.get('definition_feedstock',[]),routes=S.get('definition_routes',[]))
+  elif prior.get('name')==project.strip():
+   definition.update({k:prior[k] for k in ('feedstock','routes') if k in prior})
   if definition!=prior or manual!=bool(S.get('manual')):
    saved=list(S.sources) if suggested or identity==S.get('identity') else []
    reset_downstream();S.sources=saved
@@ -784,171 +788,9 @@ elif S.step==2:
        'economic_parameters':choice['economic_parameters'],
        'alternative_risks_acknowledged':bool((alternate or unassessed) and alternative_ok)}
    S.site=site;S.location_supported=False;go(3)
-elif S.step==3 and profile_for(S.get('project_definition',{}).get('product') or S.project):
- from engineering_assessment import comparison_rows, diagram, sizing, stage_options, CBO, IEA
- from location_screen import search
- from urllib.parse import urlsplit
- profile=profile_for(S.get('project_definition',{}).get('product') or S.project)
- stages=stage_options(profile)
- recommendation={'ammonia':'Renewable electrolysis + nitrogen separation + Haber–Bosch',
-                 'hydrogen':'Renewable water electrolysis',
-                 'brick':'Continuous fired-clay line with kiln heat recovery'}[profile]
- rationale={'ammonia':'Mature low-temperature electrolysis and a high-purity nitrogen supply support a commercial synthesis loop. Duqm has a documented Oman project precedent.',
-            'hydrogen':'Alkaline electrolysis offers established industrial service and a lower published capital-cost band than PEM. Compare renewable-power variability before selection.',
-            'brick':'Vacuum extrusion and continuous tunnel firing fit repeat production. Recovered kiln heat can supply the dryer, subject to the heat balance.'}[profile]
- st.success('Recommended pathway · '+recommendation)
- st.caption(rationale)
- def research_engineering():
-  with st.spinner('Checking live Oman and international engineering evidence…'):
-   queries=[f'{S.project} {S.site} Oman production technology engineering utilities equipment',
-            f'{S.project} ' + ' '.join(stages) + ' technology readiness TRL efficiency cost benchmark report']
-   records,errors=search(queries,timeout=15)
-   material=register_evidence(records,errors)
-   trusted=[r for r in material if (urlsplit(r['url']).hostname or '').endswith(
-       ('.gov.om','.gov','.edu','iea.org','irena.org','madayn.om','hydrom.om','europa.eu'))]
-   if not trusted:return {'claims':[],'articles':material[:8]}
-   try:
-    p=hydrate_passages(ask(f'Compare commercially relevant production pathways and stage technologies for {S.project} at {S.site}. '
-      'Return claims array with answer, passage_id and exact quote. Include numerical TRL only if the passage gives it, '
-      'and state the TRL scale. Report consequential technical or cost differences. Keep each claim under 45 words.',trusted[:12]),trusted[:12])
-   except RuntimeError:p={}
-   return {'claims':[c for c in items(p,'claims') if evidence(c)],'articles':trusted[:8]}
- if not S.get('manual') and not S.get('engineering_attempted'):
-  S.engineering_attempted=True
-  run_once('engineering_v587',research_engineering)
- researched=S.done.get('engineering_v587') or {}
- st.dataframe(pd.DataFrame(comparison_rows(profile,stages)),hide_index=True,width='stretch')
- st.caption('¹ Combined dryer and kiln benchmark for facing bricks and roof tiles. ² Installed synthesis plus air separation; electrolysis excluded. TRL mapped means IEA-style market uptake 9–10 is shown as 9 on the requested scale.')
- selected={}
- for stage,options in stages.items():
-  key=f'engineering_technology_{S.project}_{S.site}_{stage}'
-  existing=S.done.get('engineering',{}).get('selected_route',{}).get('stage_technologies',{}).get(stage)
-  names=[o['name'] for o in options]
-  choice=st.selectbox(stage,names,index=names.index(existing) if existing in names else 0,key=key)
-  selected[stage]=next(o for o in options if o['name']==choice)
-  if choice!=names[0]:st.warning(f'{stage} alternative · {selected[stage]["warning"]}')
- approved=S.get('project_definition',{}).get('approved_inputs',{})
- storage=st.number_input('Product storage buffer (hours, optional)',min_value=0.,value=None,
-                         key=f'engineering_storage_{S.project}_{S.site}')
- parameters={}
- with st.expander('Optional measured design inputs'):
-  if profile=='brick':
-   y=st.number_input('Dry clay-to-product yield (%)',min_value=0.,max_value=100.,value=None)
-   if y:parameters['dry_yield']=y/100
-   parameters['forming_water']=st.number_input('Net added water (kg/kg dry feed)',min_value=0.,value=None,format='%.4f')
-   lhv=st.number_input('Natural gas lower heating value (MJ/m³)',min_value=0.,value=None)
-   if lhv:parameters['gas_lhv']=lhv/1000
-  else:
-   recovery=st.number_input('Overall process-water recovery (%)',min_value=0.,max_value=100.,value=None)
-   if recovery:parameters['water_recovery']=recovery/100
- quantities,transfers=sizing(profile,selected,S.capacity,S.unit,approved.get('hours',{}).get('value'),
-                            approved.get('utilization',{}).get('value',0),storage,S.site,parameters)
- st.subheader('Preliminary material and utility basis')
- st.dataframe(pd.DataFrame([{'Quantity':q['quantity'],'Value':f"{q['value']:,.3f}".rstrip('0').rstrip('.') if q['value'] is not None else 'Input required',
-                             'Unit':q['unit']} for q in quantities]),hide_index=True,width='stretch')
- with st.expander('Conceptual block flow diagram (BFD)'):
-  st.caption('Conceptual process sequence and major streams. Detailed design requires stream conditions, equipment verification and safety review.')
-  st.graphviz_chart(diagram(profile,selected,detailed=True).replace('u2013','–'))
- with st.expander('Engineering references, assumptions and calculations'):
-  st.caption('International benchmark costs retain the published basis. USD ÷ 2.6008 converts to OMR. No cost-year escalation is applied without an applicable index. Avoid adding air-separation costs to the combined synthesis benchmark.')
-  urls=list(dict.fromkeys([CBO,IEA+'#page=6']+[u for options in stages.values() for o in options for u in o['sources']]))
-  for url in urls:st.markdown(f'[{urlsplit(url).hostname} · engineering source]({url})')
-  for q in quantities:st.write(f"**{q['quantity']}** · {q['basis']}")
-  for claim in researched.get('claims',[]):
-   st.write(claim.get('answer'));links(evidence(claim))
-  if researched.get('articles'):links(researched['articles'])
-  elif not S.get('manual'):st.caption('No live excerpt could be retained. Published screening references remain available above.')
- if not S.get('manual') and st.button('Retry engineering research'):
-  S.done.pop('engineering_v587',None);S.pop('engineering_attempted',None);st.rerun()
- confirmed=st.checkbox('I reviewed these engineering quantities and their limitations.')
- if st.button('Approve engineering assessment',type='primary',disabled=not confirmed):
-  choices={stage:o['name'] for stage,o in selected.items()}
-  route={'name':recommendation+' · '+', '.join(choices.values()),'site':S.site,'stage_technologies':choices,
-         'technology_choices':list(choices.values()),'basis':rationale,'equipment':list(choices.values()),
-         'process_blocks':list(choices.values()),'quantities':quantities,'engineering_transfer':transfers,
-         'resource_requirements':[],'bfd':diagram(profile,selected,True).replace('u2013','–')}
-  if S.done.get('engineering',{}).get('selected_route')!=route:
-   for key in ('investment','investment_v54','investment_v55','investment_v588','investment_review','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
-   S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
-  S.route=route['name'];S.route_supported=all(o==stages[k][0] for k,o in selected.items())
-  S.done['engineering']={'selected_route':route,'stages':comparison_rows(profile,stages),'research':researched}
- saved=S.done.get('engineering',{}).get('selected_route',{})
- if (saved.get('stage_technologies')=={k:o['name'] for k,o in selected.items()}
-     and saved.get('quantities')==quantities and saved.get('site')==S.site):
-  st.success('Engineering basis saved for Investment Estimation.')
-  if st.button('Continue to Investment Estimation'):go(4)
 elif S.step==3:
- def engineering():
-  rr=research('greenfield commercial manufacturing process technology alternatives equipment efficiency technical review')
-  rr=sorted(rr,key=lambda r: (not bool(re.search(r'process|equipment|manufactur|processing|conversion',r['text'],re.I)), r['id']))
-  if not rr:raise RuntimeError('No engineering sources retrieved. Check search diagnostics and retry.')
-  from technology import fallback_process_options
-  try:
-   result=ask(f'For {S.project} at {S.site} and {S.capacity} {S.unit}/year, give at most two routes and up to three stage comparisons. Prioritize commercial applicability, equipment, resource demand and trade-offs. Keep individual entries concise. Never use an existing named project or retrofit as the sole route for a new plant. Include stages with stage, alternatives, comparison and recommendation. Each alternative is an object with technology, maturity, efficiency, cost_basis, operating_cost, resource_needs, scalability, environmental_performance, limitations and passage_id for the exact supplied excerpt that supports the option. Use unknown for unsupported criteria. Distinguish greenfield from retrofit. Use the same technology names in route technology_choices and in comparisons. Include a route only if useful process stages can be stated. Return routes array with name, technology_choices list, basis, quote, source_ids, equipment list in material-flow order, process_blocks list in material-flow order, resource_requirements list (key energy, water or gas; value as original intensity; unit such as kWh/{S.unit}, exact quote, source_ids, basis), limitations; risks array with category, hazard, mitigation, quote, source_ids. If evidence is incomplete, propose a conceptual route clearly marked unverified; use empty source_ids and quote rather than inventing citations.',rr)
-  except RuntimeError as exc:
-   S['engineering_v55_error']=str(exc);result={}
-  result=hydrate_passages(result,rr[:16])
-  from technology import group_stages, normalize_comparisons, qualitative_route_evidence
-  choices=list(dict.fromkeys(str(value).strip() for route in items(result,'routes')
-      for value in (route.get('technology_choices') or []) if isinstance(value,str) and value.strip()))[:4]
-  if choices:
-   from location_screen import search
-   criteria=('commercial maturity scalability','energy efficiency utilities','equipment capital operating costs','environment emissions resource inputs')
-   extra,errors=search([f'{S.project} {choice[:80]} {criterion}' for choice in choices for criterion in criteria],timeout=16)
-   registered=register_evidence(extra,errors)
-   rr=list({row['id']:row for row in registered+rr}.values())
-  verified=normalize_comparisons(result,[row['id'] for row in rr])
-  if not any(evidence({'quote':row['Quote'],'source_ids':row['Source IDs']}) for row in verified):
-   result['stages']=qualitative_route_evidence(choices,rr)
-  routes=[r for r in items(result,'routes') if isinstance(r.get('name'),str) and r['name'].strip()]
-  if not routes:routes=fallback_process_options(S.project,rr)
-  return {'routes':routes,'stages':group_stages(items(result,'stages')),'risks':items(result,'risks')}
- if not S.get('engineering_attempted') and not S.get('manual'):
-  S.engineering_attempted=True;S.pop('engineering_v55_error',None)
-  run_once('engineering_v570',engineering)
- if S.get('engineering_v55_error'):st.error(S['engineering_v55_error'])
- result=S.done.get('engineering_v570',{});routes=[r for r in items(result,'routes') if isinstance(r,dict) and r.get('name')]
- from technology import normalize_comparisons
- comparisons=normalize_comparisons(result,[row['id'] for row in S.sources])
- comparisons=[row for row in comparisons if evidence({'quote':row['Quote'],'source_ids':row['Source IDs']})]
- if comparisons:
-  st.dataframe(pd.DataFrame(comparisons),hide_index=True)
- else:
-  st.info('No technology comparison with a matching source excerpt is available.')
- for r in routes:
-  st.subheader(r['name']);st.write(str(r.get('basis') or ''));st.caption(str(r.get('limitations') or ''));links(evidence(r))
-  if not evidence(r):st.warning('Conceptual AI proposal — route evidence not verified; independent review required.')
- if routes:
-  r=routes[st.selectbox('Approve process route',range(len(routes)),index=next((i for i,route in enumerate(routes) if route['name']==S.route),0),format_func=lambda i:routes[i]['name'])];equipment=r.get('equipment');equipment=equipment if isinstance(equipment,list) else []
-  blocks=r.get('process_blocks')
-  if isinstance(blocks,list) and blocks:
-   st.markdown('**Process stages**')
-   st.table(pd.DataFrame({'Stage':[str(block) for block in blocks[:20]]}))
-  if equipment:
-   st.markdown('**Preliminary equipment requirements**')
-   st.table(pd.DataFrame({'Equipment':[str(item) for item in equipment[:25]]}))
-  resources=[item for item in items(r,'resource_requirements') if evidence(item)]
-  if resources:
-   with st.expander('Source-linked material and utility requirements'):
-    st.dataframe(pd.DataFrame(resources),hide_index=True)
-    for item in resources:links(evidence(item))
-  confirmed=st.checkbox('I reviewed the route, source excerpts and equipment limitations.')
-  if st.button('Approve route & continue',type='primary',disabled=not confirmed):
-   if S.route!=r['name'] or S.done.get('engineering',{}).get('selected_route')!=r:
-    for key in ('investment','investment_v54','investment_v55','investment_v588','investment_review','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
-    S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
-   S.route=r['name'];S.route_supported=bool(evidence(r) and set(str(x).casefold() for x in (r.get('technology_choices') if isinstance(r.get('technology_choices'),list) else []) if x) & {str(x['Technology']).casefold() for x in comparisons});S.done['engineering']={**result,'selected_route':r};go(4)
- else:st.warning('No documented route found.');
- if not S.get('manual') and st.button('Retry engineering research'):
-  S.done.pop('engineering_v570',None);S.pop('engineering_attempted',None);st.rerun()
- with st.expander('Enter a provisional route',expanded=bool(S.get('manual'))), st.form('provisional_route'):
-  manual_route=st.text_input('Provisional process route')
-  manual_blocks=st.text_area('Process stages, one per line')
-  manual_equipment=st.text_area('Equipment, one item per line')
-  if st.form_submit_button('Use provisional route') and manual_route.strip():
-   for key in ('investment','investment_v54','investment_v55','investment_v588','investment_review','additional_cost_evidence','approved_estimates','recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
-   S.pop('investment_draft',None);S.pop('scenario_draft',None);S.a={};S.basis={}
-   S.route=manual_route.strip();S.route_supported=False;S.done['engineering']={**result,'selected_route':{'name':S.route,'basis':'User-provided process route','process_blocks':manual_blocks.splitlines(),'equipment':manual_equipment.splitlines()}};go(4)
+ from engineering_ui import render
+ render(S,ask,register_evidence,go)
 elif S.step==4:
  from investment_preview import comparable_hs_codes
  from research import trade_report_excerpts
@@ -1189,7 +1031,7 @@ elif S.step==4:
                     route_basis,S.site,S.unit,proposed,references,approved_site) if not S.get('manual') else {}
  if auto_scenario:
   st.warning('Preliminary screening basis. Review the installed scope, assumed allocation, utility tariffs, selling-price proxy and financing terms before approval. Offsite infrastructure and contract terms can materially change cost.')
-  scoped={'equipment','installation','construction','engineering','infrastructure','labor','maintenance','overhead'}
+  scoped={'equipment','installation','construction','engineering','infrastructure','labor','maintenance','overhead'}-set(route_basis.get('engineering_transfer',{}))
   proposed={**auto_scenario,**proposed,**{k:v for k,v in auto_scenario.items() if k in scoped}}
   with st.expander('Proposed assumptions and market benchmarks'):
    st.dataframe(pd.DataFrame([{'Input':k,'Value':v['value'],'Status':v['status'],'Basis':v['basis']}
@@ -1286,7 +1128,15 @@ elif S.step==4:
  selected_route=S.done.get('engineering',{}).get('selected_route',{})
  with st.expander('Imported design basis, equipment and engineering quantities'):
   st.caption(f'{S.capacity:,.2f}'.rstrip('0').rstrip('.')+f' {S.unit}/year · {S.site} · {S.route}')
-  for equipment in selected_route.get('equipment',[]):st.write(str(equipment))
+  if selected_route.get('stage_table'):
+   st.dataframe(pd.DataFrame(selected_route['stage_table']),hide_index=True,width='stretch')
+   for stage_name,benchmarks_by_type in selected_route.get('stage_benchmarks',{}).items():
+    for measure,source in benchmarks_by_type.items():
+     st.caption(f"{stage_name} · {measure} · {source['value']:,.4g} {source['unit']} · comparator only")
+   for machine in selected_route.get('equipment_schedule',[]):
+    st.caption(f"{machine['count']} × {machine['equipment']} · {machine['basis']}")
+  else:
+   for equipment in selected_route.get('equipment',[]):st.write(str(equipment))
   if selected_route.get('quantities'):
    st.dataframe(pd.DataFrame([{k:q.get(k) for k in ('quantity','value','unit')} for q in selected_route['quantities']]),hide_index=True)
  package=installed_benchmarks(S.get('project_definition',{}).get('product') or S.project,
@@ -1380,6 +1230,15 @@ elif S.step==4:
    go(5)
   except Exception as e:st.error(str(e))
 elif S.step==5:
+ engineering_basis=S.done.get('engineering',{}).get('selected_route',{})
+ if engineering_basis.get('stage_table'):
+  with st.expander('Approved engineering and cost basis'):
+   st.dataframe(pd.DataFrame(engineering_basis['stage_table']),hide_index=True,width='stretch')
+   for machine in engineering_basis.get('equipment_schedule',[]):
+    st.caption(f"{machine['count']} × {machine['equipment']} · {machine['basis']}")
+   for field,item in engineering_basis.get('engineering_transfer',{}).items():
+    st.write(f"{field.title()} · engineering {item['value']:,.4f} {item['unit']}")
+    if field in S.a:st.caption(f"Approved economic input: {S.a[field]:,.4f} {item['unit']}")
  if not S.a:
   saved=S.done.get('investment_review',{})
   candidate_basis=saved.get('inputs',{}) if saved.get('site')==S.site and saved.get('capacity')==S.capacity and saved.get('route')==S.route else {}
