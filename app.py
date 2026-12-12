@@ -10,7 +10,7 @@ from research import collect
 from printable import render_report
 from evidence_selection import COSTS, relevant, hydrate_passages
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range
-from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable, RequestTooLarge
+from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable, RequestTooLarge, InvalidCompletion
 from cache_store import cached
 from benchmarks import industry_estimates, throughput, RATE
 from design_research import design_observation, restore_snapshot, operating_evidence
@@ -990,7 +990,7 @@ elif S.step==4:
     excerpts=relevant(list(S.sources),patterns,3)
     try:
      payload=ask_screening(prompt,excerpts)
-    except RequestTooLarge:
+    except (RequestTooLarge, InvalidCompletion):
      queue[0:0]=[(batch,[k]) for k in chunk]+([(batch,rest)] if rest else [])
      continue
     except RuntimeError as exc:
@@ -1031,7 +1031,10 @@ elif S.step==4:
                 f'Estimate one {name[:100]} sized for {str(machine.get("basis",""))[:200]}. '
                 'Return JSON {unit_cost_omr:number,basis:string}. Explain price proxy and currency conversion. '
                 'Use a reasonable preliminary engineering price proxy if no exact quote exists; no invented published citations.')
-      item=ask_screening(question,sources)
+      try:
+       item=ask_screening(question,sources)
+      except (RequestTooLarge, InvalidCompletion):
+       item=ask_screening(question,[])
       value=item.get('unit_cost_omr')
       if type(value) not in (int,float) or not math.isfinite(value) or value<=0 or not str(item.get('basis','')).strip():
        raise RuntimeError('Unresolved equipment price: '+name)
@@ -1050,7 +1053,7 @@ elif S.step==4:
            'Use actual source units for observations. If exact evidence is missing, use a reasoned engineering screening assumption with calculation basis. Never invent published facts.')
    try:
     payload=ask_screening(prompt,excerpts)
-   except RequestTooLarge as exc:
+   except (RequestTooLarge, InvalidCompletion) as exc:
     if len(keys)>1:
      mid=len(keys)//2
      queue[0:0]=[(batch,keys[:mid]),(batch,keys[mid:])]
