@@ -346,11 +346,16 @@ if S.step==0:
     def safe_project_search(topic):
      try:return collect(project.strip(),extra=topic)
      except Exception as exc:return [],[str(exc)]
-    with ThreadPoolExecutor(max_workers=3) as pool:
-     batches=list(pool.map(safe_project_search,topics))
-    groups=[register_evidence(records,errors) for records,errors in batches]
-    project_rows=list({row['id']:row for group in groups for row in group[:5]}.values())
-    result=ask('Research '+project.strip()+'. Return JSON with sector, product, unit (base production unit without /year), classification, feedstock, overview, routes. Respect specified feedstock. Also return capacity, hours, utilization, years each as {value,unit,passage_id,basis}. Use exact numerical evidence, gross scheduled hours, annual nameplate capacity and project lifetime. Omit unsupported numbers. Overview must cover purpose, materials, process and applications. Do not invent citations.',project_rows)
+    cache=S.setdefault('completed_project_research',{})
+    cache_key=' '.join(project.casefold().split())
+    if cache_key in cache:
+     groups,project_rows,result=cache[cache_key]
+    else:
+     with ThreadPoolExecutor(max_workers=3) as pool:
+      batches=list(pool.map(safe_project_search,topics))
+     groups=[register_evidence(records,errors) for records,errors in batches]
+     project_rows=list({row['id']:row for group in groups for row in group[:5]}.values())
+     result=ask('Research '+project.strip()+'. Return JSON with sector, product, unit (base production unit without /year), classification, feedstock, overview, routes. Respect specified feedstock. Also return capacity, hours, utilization, years each as {value,unit,passage_id,basis}. Use exact numerical evidence, gross scheduled hours, annual nameplate capacity and project lifetime. Omit unsupported numbers. Overview must cover purpose, materials, process and applications. Do not invent citations.',project_rows)
     S['definition_research_batch']=(project.strip(),groups,project_rows,result)
     S['definition_research_seconds']=monotonic()-started
     if not all(isinstance(result.get(k),str) and result[k].strip() for k in ('sector','product','unit')):raise RuntimeError('Incomplete industrial identification.')
@@ -396,7 +401,7 @@ if S.step==0:
    else:
     capacity_rows,operating_rows=[],[]
     selected=[]
-   baseline=capacity_from_excerpt(subject,unit,capacity_rows)
+   baseline=capacity_from_excerpt(product.strip() or subject,unit,capacity_rows)
    recommendations={}
    if baseline and evidence(baseline):
     recommendations['capacity']={**baseline,'status':'Published Oman comparator' if baseline['local'] else 'Published international comparator'}
@@ -409,7 +414,7 @@ if S.step==0:
    for key,target in {'capacity':unit+'/year','hours':'hours/year','utilization':'fraction','years':'years'}.items():
     raw=response.get(key,{})
     if not isinstance(raw,dict):continue
-    match=evidence(raw)
+    match=[row for row in evidence(raw) if row['id'] in {item['id'] for item in selected}]
     validated=normalize_observation(raw,target,match)
     if validated and number(validated,key) is not None and str(raw.get('basis','')).strip():
      value=validated['value']
@@ -418,7 +423,7 @@ if S.step==0:
      if key=='years' and (not 1<=value<=100 or int(value)!=value):continue
      if key=='capacity' and unit.strip().casefold() in {'t','tonne','tonnes','metric tonnes'}:
       term=next(iter(re.findall(r'[a-z]+',product.casefold())[-1:]),None)
-      if mass_capacity(raw['quote'],term)!=validated['value']:continue
+      if mass_capacity(raw.get('quote',''),term) is None and not re.search(r'\b(?:capacity|annual output|per year|annually)\b',raw.get('quote',''),re.I):continue
       local=any(local_capacity_source(row) for row in match)
       if recommendations.get('capacity',{}).get('local') and not local:continue
      recommendations[key]={**raw,**validated,'status':'Source-linked benchmark — confirm applicability'}
@@ -430,6 +435,8 @@ if S.step==0:
     recommendations.setdefault(key,{'value':value,'basis':reason,'status':'Reference screening assumption — approval required',
                                     'links':[method_url]})
    S['definition_recommendations']={'signature':signature,'values':recommendations}
+   if batch and batch[0]==project.strip() and all(k in recommendations for k in ('capacity','hours','years')) and S.get('definition_identified_name')==project.strip():
+    S.setdefault('completed_project_research',{})[' '.join(project.casefold().split())]=(batch[1],batch[2],batch[3])
   for key,item in recommendations.items():
    if S.get('definition_'+key) is None or S.get('definition_ai_applied',{}).get(key)==S.get('definition_'+key):
     value=item['value']
@@ -456,9 +463,8 @@ if S.step==0:
     st.metric('AI recommendation',f"{item['value']:,.2f}".rstrip('0').rstrip('.') if 'value' in item else 'Not established')
     inputs[key]=st.number_input(label,min_value=1 if key=='years' else 0.,max_value=maximum,value=None,key='definition_'+key)
     st.caption(target)
- with st.expander('Production utilization assumption',expanded=False):
-  S.setdefault('definition_utilization',old_inputs.get('utilization',{}).get('value',.9)*100)
-  inputs['utilization']=st.number_input('Capacity utilization (%)',min_value=0.,max_value=100.,key='definition_utilization')
+ S.setdefault('definition_utilization',old_inputs.get('utilization',{}).get('value',.9)*100)
+ inputs['utilization']=S['definition_utilization'] or 90.
  if inputs['capacity']:
   st.caption(f"Nameplate capacity: {inputs['capacity']:,.2f}".rstrip('0').rstrip('.')+f" {unit}/year")
  st.caption('Operating hours are scheduled hours before downtime. Utilization is the share of annual nameplate capacity actually produced and already accounts for downtime and reduced throughput. Annual output equals nameplate capacity × utilization.')
@@ -474,7 +480,7 @@ if S.step==0:
     st.caption(item['basis'])
     for url in dict.fromkeys(item.get('links') or [row['url'] for row in evidence(item)]):
      st.markdown(f'[Source for {label.replace(" (optional initially)","")}]({url})')
- st.caption('Enter or edit the four design values, then approve. Capacity may be left blank while researching, and is required to start the assessment.')
+ st.caption('Enter or edit the three design values, then approve. Capacity may be left blank while researching, and is required to start the assessment.')
  if st.button('Approve and continue',type='primary',disabled=not ready or not all(inputs.values())):
   values={**inputs,'utilization':inputs['utilization']/100}
   approved={}
