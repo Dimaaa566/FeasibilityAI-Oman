@@ -38,6 +38,10 @@ class RequestTooLarge(RuntimeError):
     """Provider rejected request size; caller may split the work."""
 
 
+class InvalidCompletion(RuntimeError):
+    """Empty or malformed model completion; safe to retry with another model."""
+
+
 class ModelUnavailable(RuntimeError):
     """A model-specific error permits a bounded same-provider fallback."""
 
@@ -70,7 +74,7 @@ def _complete_uncached(prompt, json_mode=False):
             continue
         try:
             return _request_model(prompt,json_mode,key,candidate,base,is_groq)
-        except (ModelUnavailable, RequestTooLarge) as exc:
+        except (ModelUnavailable, RequestTooLarge, InvalidCompletion) as exc:
             last=exc
             if isinstance(exc,RequestTooLarge): oversized=exc
     if is_groq and all(_MODEL_COOLDOWN.get(candidate,0)>time.monotonic() for candidate in candidates):
@@ -86,7 +90,7 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
         payload['response_format'] = {'type': 'json_object'}
     if is_groq:
         compact=str(prompt).startswith('COMPACT INVESTMENT')
-        payload['max_completion_tokens'] = 650 if compact else 2300 if 'hypothetical screening assumptions' in str(prompt) else 3200
+        payload['max_completion_tokens'] = 1400 if compact else 2300 if 'hypothetical screening assumptions' in str(prompt) else 3200
         if compact and len(str(prompt).encode('utf-8'))>2400:
             raise RequestTooLarge('Compact investment input exceeds 2400-byte conservative budget.')
         if model in ('openai/gpt-oss-20b','openai/gpt-oss-120b'):
@@ -160,7 +164,16 @@ def _request_model(prompt,json_mode,key,model,base,is_groq):
                 parse_object(content)
             return content
         except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise RuntimeError('Cloud AI returned an invalid completion response.') from exc
+            reason = 'unknown'
+            try:
+                reason = response.json()['choices'][0].get('finish_reason','unknown')
+            except (ValueError,TypeError,KeyError,IndexError,AttributeError):
+                pass
+            logging.getLogger('feasibility.ai').warning('invalid completion model=%s compact=%s reason=%s',model,is_groq and compact if is_groq else False,reason if reason in ('length','stop','content_filter','tool_calls','invalid_shape') else 'unknown')
+            if attempt == 0 and is_groq:
+                payload['max_completion_tokens'] = max(payload['max_completion_tokens'], 1800)
+                continue
+            raise InvalidCompletion('Cloud AI returned an invalid completion response.') from exc
     raise RuntimeError('Cloud AI request failed after bounded retries.')
 
 
