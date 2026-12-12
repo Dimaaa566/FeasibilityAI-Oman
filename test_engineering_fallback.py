@@ -150,3 +150,67 @@ def test_http_413_splits_investment_batch(monkeypatch):
     assert len(calls)>=6
     assert len(calls[1].split('Requested')[1].split('Return compact')[0]) < len(calls[0].split('Requested')[1].split('Return compact')[0])
     assert not app.session_state['investment_draft'].get('paused')
+
+
+def test_itemized_equipment_and_dependent_costs():
+    from screening import draft_inputs, calculate_draft
+    expected={'equipment':'OMR','installation':'OMR','maintenance':'OMR/year'}
+    payload={'parameters':{
+        'equipment':{'method':'equipment_items','unit':'OMR','basis':'Illustrative sized equipment schedule.',
+                     'items':[{'name':'Test machine A','count':2,'unit_cost_omr':1000,'basis':'Hypothetical unit cost for test.'},
+                              {'name':'Test machine B','count':1,'unit_cost_omr':500,'basis':'Hypothetical unit cost for test.'}]},
+        'installation':{'method':'factor','unit':'OMR','rate':.2,'basis':'Installation fraction of equipment.'},
+        'maintenance':{'method':'factor','unit':'OMR/year','rate':.05,'basis':'Annual maintenance fraction.'}}}
+    draft=draft_inputs(payload,list(expected),expected)
+    result=calculate_draft(draft,{},1000,lambda item,key:item.get('value'))
+    assert result['equipment']['value']==2500
+    assert result['installation']['value']==500
+    assert result['maintenance']['value']==125
+    assert 'Hypothetical' in result['equipment']['status']
+    payload['parameters']['equipment']['items'][0]['count']=-1
+    assert not calculate_draft(draft_inputs(payload,list(expected),expected),{},1000,lambda item,key:item.get('value'))
+
+
+def test_non_case_investment_approval_transfers_calculated_costs(monkeypatch):
+    import math
+    from streamlit.testing.v1 import AppTest
+    from pathlib import Path
+    from economics import calculate
+    # Synthetic fixture only: not a market estimate or a live AI response.
+    values=dict(capacity=1000,utilization=.8,hours=8000,years=20,
+        construction=300, infrastructure=200, engineering=100, land_capital=100,
+        working_capital=200,contingency=.1,import_share=.5,raw=10,logistics=2,
+        other=1,waste=1,energy=20,tariff=.03,water=.2,water_price=.5,
+        gas=1,gas_price=.1,labor=2000,land=100,overhead=100,price=0,
+        byproduct=0,customs=.05,vat=.05,vat_recovery=.8,tax=.15,
+        tax_holiday=0,debt_share=.5,interest=.05,loan_years=10,discount=.1)
+    basis={k:{'value':v,'status':'Synthetic test fixture','basis':'Test only','links':[]} for k,v in values.items()}
+    recipes={
+        'equipment':{'method':'equipment_items','unit':'OMR','basis':'Synthetic equipment schedule',
+                     'items':[{'name':'Test machine','count':2,'unit_cost_omr':1000,'basis':'Test only'}]},
+        'installation':{'method':'factor','unit':'OMR','rate':.2,'basis':'Test only'},
+        'maintenance':{'method':'factor','unit':'OMR/year','rate':.05,'basis':'Test only'}}
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')),default_timeout=20)
+    for k,v in dict(step=4,project='Synthetic unfamiliar industrial acceptance project',
+                    capacity=1000,unit='tonne',site='Test location',route='Test route',
+                    done={'investment_v588':basis},
+                    investment_draft={'seed':{},'recipes':recipes,'calculations':{},'approved_keys':[]}).items():
+        app.session_state[k]=v
+    app.run()
+    assert not app.exception
+    assert next(b for b in app.button if b.label=='Approve assumptions & continue').disabled
+    next(b for b in app.button if b.label=='Adopt preliminary screening estimates').click().run()
+    assert not app.exception
+    approve=next(b for b in app.button if b.label=='Approve assumptions & continue')
+    assert not approve.disabled
+    approve.click().run()
+    assert not app.exception
+    assert app.session_state['step']==5
+    a=app.session_state['a']
+    assert a['equipment']==2000 and a['installation']==400 and a['maintenance']==100
+    m,_=calculate(a)
+    assert m['Annual output']==800
+    assert math.isclose(m['Annual variable OPEX (OMR)'],800*14.8)
+    assert math.isclose(m['Annual fixed OPEX (OMR)'],2300)
+    assert math.isclose(m['TCI (OMR)'],3699.65)
+    assert m['MSP, NPV=0 (OMR/unit)']>0
