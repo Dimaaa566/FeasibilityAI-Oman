@@ -90,71 +90,41 @@ def test_fixed_recipe_recalculates_with_equipment_cost():
         assert result['installation']['value']==base*.2
 
 
-def test_investment_resume_retries_unresolved_batch(monkeypatch):
-    import research
-    searches=[]
-    def collect(project,extra=''):
-        searches.append(extra)
-        return [],[]
-    monkeypatch.setattr(research,'collect',collect)
-    import cloud_ai
-    from streamlit.testing.v1 import AppTest
-    from pathlib import Path
-    calls=[]
-    def complete(prompt,json_mode=False):
-        calls.append(prompt)
-        if len(calls)==2:
-            raise cloud_ai.QuotaUnavailable('Paused for test.')
-        if len(calls)==1:
-            return '{"parameters":{"equipment":{"method":"equipment_items","unit":"OMR","basis":"Synthetic test schedule","items":[{"name":"Test machine","count":1,"unit_cost_omr":1000,"basis":"Test only"}]}}}'
-        return '{}'
-    monkeypatch.setattr(cloud_ai,'complete',complete)
-    app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
-    state=app.session_state
-    for k,v in dict(step=4,project='Resume interaction test',capacity=1000,unit='tonne',
-                    site='Test location',route='Test route',done={'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}).items():
-        state[k]=v
-    app.run()
-    next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
-    assert state['investment_draft']['completed_batches']==['capital']
-    assert 'equipment' in state['investment_draft']['recipes']
-    next(b for b in app.button if b.label=='Resume preliminary engineering estimate').click().run()
-    assert len(calls)>2
-    assert not any('capital' in q for q in searches)  # Reuse existing research, including after interruption.
-    assert any('Return JSON parameters keyed by input' in p for p in calls)
-    assert not any('Request equipment (' in p for p in calls[2:])
-    assert len(state['investment_draft']['completed_batches'])==4
-    assert 'equipment' in state['investment_draft']['recipes']
-
-
-def test_http_413_splits_investment_batch(monkeypatch):
+def test_quota_and_invalid_responses_leave_approval_available(monkeypatch):
     import cloud_ai
     import research
     from streamlit.testing.v1 import AppTest
     from pathlib import Path
+    from investment_preview import cost_breakdown
     calls=[]
-    monkeypatch.setattr(research,'collect',lambda project,extra='':([],[]))
+    monkeypatch.setattr(research,'collect',lambda *a,**kw:([],[]))
+    monkeypatch.setattr(research,'trade_report_excerpts',lambda *a,**kw:[])
     def complete(prompt,json_mode=False):
         calls.append(prompt)
         if len(calls)==1:
-            raise cloud_ai.RequestTooLarge('HTTP 413')
-        return '{}'
+            raise cloud_ai.QuotaUnavailable('Test quota exhausted')
+        raise cloud_ai.RequestTooLarge('HTTP 413')
     monkeypatch.setattr(cloud_ai,'complete',complete)
-    app=AppTest.from_file(str(Path(__file__).with_name('app.py')))
-    for k,v in dict(step=4,project='Adaptive batch test',capacity=1000,unit='tonne',
-                    site='Test location',route='Test route',done={'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}).items():
-        app.session_state[k]=v
-    app.run()
-    next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
-    assert not app.exception
-    assert len(calls)>=6
-    assert all(p.startswith('COMPACT INVESTMENT') and len(p.encode())<=2200 for p in calls)
-    assert 'Request equipment (' in calls[0] and 'Request equipment (' in calls[1]
-    # The mocked provider returns no numbers after recovering from HTTP 413.
-    # The estimator must expose unresolved inputs rather than report completion.
-    assert app.session_state['investment_draft'].get('paused','').startswith('Remaining estimates require another pass:')
-    assert not app.session_state['investment_draft']['recipes']
-
+    for product,capacity in [('Green ammonia',100000),('Plastics manufacturing',15000)]:
+        app=AppTest.from_file(str(Path(__file__).with_name('app.py')),default_timeout=20)
+        for k,v in dict(step=4,project=product,capacity=capacity,unit='tonne',site='Test location',
+                        route='Test route',done={'investment_v588':{'capacity':{'value':capacity,'status':'User approved'},
+                        'tax':{'value':.15},'vat':{'value':.05}}}).items():
+            app.session_state[k]=v
+        app.run()
+        before=len(calls)
+        next(b for b in app.button if b.label=='Refine cost assumptions with AI').click().run()
+        assert len(calls)==before+1
+        assert app.session_state['investment_draft'].get('paused')
+        next(c for c in app.checkbox if c.label=='I approve the preliminary cost and economic assumptions').check().run()
+        approve=next(b for b in app.button if b.label=='Approve assumptions & continue')
+        assert not approve.disabled
+        approve.click().run()
+        assert not app.exception
+        assert app.session_state['step']==5
+        capex,opex=cost_breakdown(app.session_state['basis'])
+        assert not capex['pending'] and not opex['pending']
+        assert capex['total']>0 and opex['total']>0
 
 def test_itemized_equipment_and_dependent_costs():
     from screening import draft_inputs, calculate_draft
@@ -220,70 +190,30 @@ def test_non_case_investment_approval_transfers_calculated_costs(monkeypatch):
     assert m['MSP, NPV=0 (OMR/unit)']>0
 
 
-def test_individual_equipment_resume(monkeypatch):
-    import cloud_ai, research, json
+def test_ai_refinement_prices_the_schedule_in_one_request(monkeypatch):
+    import cloud_ai, json
     from streamlit.testing.v1 import AppTest
     from pathlib import Path
-    monkeypatch.setattr(research,'collect',lambda *a,**kw:([],[]))
     calls=[]
-    interrupted=[False]
     def complete(prompt,json_mode=False):
         calls.append(prompt)
-        if 'Estimate one Test mill' in prompt and not interrupted[0]:
-            interrupted[0]=True
-            raise cloud_ai.QuotaUnavailable('Test interruption')
-        if 'Estimate one Test crusher' in prompt:
-            return json.dumps({'unit_cost_omr':1000,'basis':'Synthetic crusher price only'})
-        if 'Estimate one Test mill' in prompt:
-            return json.dumps({'unit_cost_omr':2000,'basis':'Synthetic mill price only'})
-        return '{}'
+        return json.dumps({'parameters':{'equipment':{'method':'equipment_items','unit':'OMR','basis':'Synthetic schedule',
+            'items':[{'name':'Crusher','count':2,'unit_cost_omr':1000,'basis':'Synthetic crusher'},
+                     {'name':'Mill','count':1,'unit_cost_omr':2000,'basis':'Synthetic mill'}]}}})
     monkeypatch.setattr(cloud_ai,'complete',complete)
-    app=AppTest.from_file(str(Path(__file__).with_name('app.py')),default_timeout=60)
+    app=AppTest.from_file(str(Path(__file__).with_name('app.py')),default_timeout=20)
     schedule=[{'equipment':'Test crusher','count':2,'basis':'Test duty A'},
               {'equipment':'Test mill','count':1,'basis':'Test duty B'}]
-    for k,v in dict(step=4,project='Synthetic equipment resume',capacity=1000,unit='tonne',
+    for k,v in dict(step=4,project='Synthetic equipment costs',capacity=1000,unit='tonne',
                     site='Test location',route='Test route',done={'engineering':{'selected_route':{'equipment_schedule':schedule}},
                     'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}).items():
         app.session_state[k]=v
     app.run()
-    next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
+    next(b for b in app.button if b.label=='Refine cost assumptions with AI').click().run()
     assert not app.exception
-    assert len(app.session_state['investment_draft']['equipment_item_costs'])==1
-    next(b for b in app.button if b.label=='Resume preliminary engineering estimate').click().run()
-    assert not app.exception
-    draft=app.session_state['investment_draft']
-    assert sum(i['count']*i['unit_cost_omr'] for i in draft['recipes']['equipment']['items'])==4000
-    assert sum('Estimate one Test crusher' in p for p in calls)==1
-    assert sum('Estimate one Test mill' in p for p in calls)==2
-
-
-def test_invalid_group_completion_splits_into_single_inputs(monkeypatch):
-    import cloud_ai, research, json
-    from streamlit.testing.v1 import AppTest
-    from pathlib import Path
-    calls=[]
-    monkeypatch.setattr(research,'collect',lambda *a,**kw:([],[]))
-    def complete(prompt,json_mode=False):
-        calls.append(prompt)
-        if 'Request equipment (' in prompt:
-            return json.dumps({'parameters':{'equipment':{'method':'equipment_items','unit':'OMR','basis':'Synthetic schedule','items':[{'name':'Test machine','count':1,'unit_cost_omr':1000,'basis':'Synthetic fixture'}]}}})
-        if 'Return JSON parameters keyed by input' in prompt:
-            raise cloud_ai.InvalidCompletion('Synthetic malformed response')
-        if 'Request installation (' in prompt:
-            return json.dumps({'parameters':{'installation':{'method':'factor','unit':'OMR','rate':0.2,'basis':'Synthetic installation factor'}}})
-        return '{}'
-    monkeypatch.setattr(cloud_ai,'complete',complete)
-    app=AppTest.from_file(str(Path(__file__).with_name('app.py')),default_timeout=60)
-    for k,v in dict(step=4,project='Synthetic malformed batch test',capacity=1000,unit='tonne',
-                    site='Test location',route='Test route',done={'investment_v588':{'capacity':{'value':1000,'status':'User approved'}}}).items():
-        app.session_state[k]=v
-    app.run()
-    next(b for b in app.button if b.label=='Build preliminary engineering estimate').click().run()
-    assert not app.exception
-    assert any('Return JSON parameters keyed by input' in p for p in calls)
-    assert any('Request installation (' in p for p in calls)
-    assert app.session_state['investment_draft']['recipes']['installation']['rate']==0.2
-
+    assert len(calls)==1 and 'Test crusher' in calls[0] and 'Test mill' in calls[0]
+    items=app.session_state['investment_draft']['recipes']['equipment']['items']
+    assert sum(i['count']*i['unit_cost_omr'] for i in items)==4000
 
 def test_general_screening_costs_transfer_to_economics():
     from streamlit.testing.v1 import AppTest
