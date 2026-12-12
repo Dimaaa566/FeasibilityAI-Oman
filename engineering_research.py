@@ -137,9 +137,14 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
     initial=seed(ctx)
     if manual:
         return dict(stages=rank(initial,ctx),mode='Manual screening',sources=[])
-    subject=ctx['product']+' '+' '.join(ctx['feed'][:2])
+    subject=' '.join(dict.fromkeys([ctx['product'],*ctx['feed'][:2]])).strip()
+    if not initial and ctx['project'].casefold()!=ctx['product'].casefold():
+        subject+=' '+ctx['project'][:100]
     records,errors=query(subject,'commercial production process flow equipment '+' '.join(ctx['routes'][:2]))
     rows=list({r['id']:r for r in [*approved_sources,*register(records,errors)]}.values())
+    if not rows and not initial:
+        records,errors=query(ctx['product'],'industrial manufacturing unit operations equipment process flow')
+        rows=register(records,errors)
     proposed={}
     mode='Engineering screening · no validated AI proposal'
     if rows or initial:
@@ -153,12 +158,21 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
                 'energy demand, installed complexity, maintenance burden, scalability, quality control, resource burden, environmental burden. '
                 'Use 1 low, 2 medium or 3 high. Preserve established duty labels when relevant. No source claims or invented prices.')
         try:
-            proposed=candidates(ask(prompt,rows[:16]),ctx) if rows else {}
+            short_rows=[{**r,'text':r['text'][:320]} for r in rows[:6]]
+            proposed=candidates(ask(prompt,short_rows),ctx) if rows else {}
             if proposed:mode='AI stage review · screening estimates retained where evidence is limited'
         except (ValueError,TypeError,RuntimeError) as exc:
             log.warning('discovery failed cause=%s',failure(exc))
     # The review searches are independent. Do not read Streamlit state from worker threads.
+    # Keep unsupported extra duties out of the established process sequence.
+    # Alternatives still need a passage match in the stage review below.
+    if initial:
+        proposed={stage:opts for stage,opts in proposed.items()
+                  if token(stage) in {token(s) for s in initial}
+                  or any(supported(o['name'],rows) for o in opts)}
     duties={**initial,**proposed}
+    if initial and not proposed:
+        mode='Engineering screening · operation alternatives checked against retrieved passages'
     if not duties:
         return dict(stages={},mode=mode,sources=rows[:6])
     def lookup(pair):
