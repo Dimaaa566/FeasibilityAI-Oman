@@ -150,7 +150,10 @@ def test_http_413_splits_investment_batch(monkeypatch):
     assert len(calls)>=6
     assert all(p.startswith('COMPACT INVESTMENT') and len(p.encode())<=2200 for p in calls)
     assert 'Request equipment (' in calls[0] and 'Request equipment (' in calls[1]
-    assert not app.session_state['investment_draft'].get('paused')
+    # The mocked provider returns no numbers after recovering from HTTP 413.
+    # The estimator must expose unresolved inputs rather than report completion.
+    assert app.session_state['investment_draft'].get('paused','').startswith('Remaining estimates require another pass:')
+    assert not app.session_state['investment_draft']['recipes']
 
 
 def test_itemized_equipment_and_dependent_costs():
