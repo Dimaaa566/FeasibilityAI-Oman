@@ -942,6 +942,7 @@ elif S.step==4:
   context=f'{S.project}; {S.site}; {S.route}; {S.capacity:g} {S.unit}/year. Existing inputs {known}. Equipment: {route.get("equipment_schedule",[])!s}'[:1600]
   # Fixed scheduling order and evidence already retrieved by the investment stage.
   queue=list(groups)
+  retried=set()
   while queue:
    batch,fields=queue.pop(0)
    retained=resolve_draft(state,{**proposed,**state['seed']})
@@ -959,7 +960,13 @@ elif S.step==4:
     'Equipment scaling uses {cost,capacity,exponent,comparable_scope:true}. For a water reaction provide reaction, feed, product, density and yield. '
     'Each operand uses {value,unit,passage_id,basis} or {ref:key}. If an operand is a reasoned assumption use assumption:true, a rationale and no passage ID. '
     'Do not return equations. Keep bare equipment separate from installed CAPEX, utilities separate from feed, and project-specific prices separate from production costs. '
-    'parameters maps keys to {value,unit,basis} for supported screening assumptions, with not_applicable:true only for a documented inactive zero. '
+    'parameters maps keys to editable hypothetical recipes with exact requested unit and basis. '
+    'For equipment use method:equipment_items, unit:OMR, items:[{name,count,unit_cost_omr,basis}] covering the approved equipment schedule; each basis explains sizing and price proxy, never claim unverified quotes. '
+    'For installation, construction, infrastructure, engineering, maintenance and overhead use method:factor, rate as fraction of equipment cost (overhead uses labor). '
+    'For raw, labor, logistics and waste use method:quantity_rate, quantity, rate, quantity_unit, rate_unit. '
+    f'Exact quantity/rate units: { {k:(v[0].format(unit=S.unit),v[1].format(unit=S.unit)) for k,v in PRODUCTS.items() if k in keys} }. '
+    'For energy, water and gas use operands with numerator and denominator, including original units and explicit assumption flags when not published. '
+    'For other scalar parameters use method:direct,value,unit,basis; not_applicable:true only for a documented inactive zero. '
     'Omit unsupported keys and minimize prose. Return up to two six-digit trade_hs codes if relevant.')
    if batch=='capital':
     prompt+=' Optional published_benchmarks: at most two items with label, value, unit, scope and passage_id for comparable whole-project costs.'
@@ -989,7 +996,8 @@ elif S.step==4:
    observations=payload.get('observations',{})
    if not isinstance(observations,dict):observations={}
    observations={**{k:payload[k] for k in keys if isinstance(payload.get(k),dict)},**observations}
-   state['recipes'].update(draft_inputs(payload,keys,expected))
+   recipe_rejections={}
+   state['recipes'].update(draft_inputs(payload,keys,expected,recipe_rejections))
    if isinstance(observations,dict):
     extracted={**observations,**{k:payload[k] for k in ('equipment_scaling','cost_recipes','paired_observations') if isinstance(payload.get(k),dict)},'published_benchmarks':payload.get('published_benchmarks',[])}
     found=extract(keys,excerpts,state['benchmarks'] if batch=='capital' else None,trace=state['trace'],payload=extracted)
@@ -1006,6 +1014,11 @@ elif S.step==4:
       'interpretation':'Operand recipe' if key in equations else 'Input supplied' if key in state['recipes'] or key in state['seed'] else 'Batch returned no applicable numerical input'})
    if batch not in state['completed_batches']:state['completed_batches'].append(batch)
    S['investment_draft']=state
+   resolved=resolve_draft(state,{**proposed,**state['seed']})
+   unresolved=[k for k in keys if k not in resolved and k not in state['seed'] and k not in retried and k not in state['recipes'] and k not in state['calculations']]
+   if unresolved and payload:
+    retried.update(unresolved)
+    queue.extend((batch,[k]) for k in unresolved)
   return state
 
  if missing and not S.get('manual') and st.button('Resume preliminary engineering estimate' if S.get('investment_draft',{}).get('paused') else 'Build preliminary engineering estimate'):
