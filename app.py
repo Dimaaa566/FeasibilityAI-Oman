@@ -283,7 +283,7 @@ def show(m):
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
  S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
- S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
+ S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_extra_candidates',None);S.pop('location_add_name',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
 st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.8')
 st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
@@ -501,6 +501,18 @@ if S.step==0:
      recommendations[key]={**raw,**validated,'status':'Source-linked benchmark — confirm applicability'}
    if 'capacity' not in recommendations:
     rate=throughput(product,unit,eligible,recommendations.get('hours'))
+    if not rate:
+     # Search the exact product plus commercial nameplate and vendor output terms,
+     # before using the generic conceptual scenario. No extra AI calls.
+     def capacity_search(topic):
+      try:return collect(product.strip() or subject,extra=topic)
+      except Exception:return [],[]
+     with ThreadPoolExecutor(max_workers=3) as pool:
+      additional=list(pool.map(capacity_search,('commercial manufacturing plant nameplate output tonnes per annum environmental permit','industrial production line finished product rated throughput kg/hour equipment supplier','industrial investment project annual design capacity feasibility study')))
+     extra=[row for records,errors in additional for row in register_evidence(records,errors)]
+     eligible=list({row['id']:row for row in eligible+compatible_passages(subject,extra)}.values())
+     comparator=capacity_from_excerpt(product.strip() or subject,unit,eligible)
+     rate=({**comparator,'status':'Published capacity comparator — confirm applicability'} if comparator and evidence(comparator) else throughput(product,unit,eligible,recommendations.get('hours')))
     if rate:recommendations['capacity']=rate
     else:st.info('No matching published annual output or equipment rate was verified. A conceptual screening scale will be proposed for supported production units.')
    capacity_item=recommendations.get('capacity')
@@ -733,12 +745,26 @@ elif S.step==2:
  if preference:st.caption('Preferred location entered by user: '+preference)
  def locations():
   with st.spinner('Discovering Oman industrial sites and checking their evidence…'):
-   result=assess(S.project,S.capacity,S.unit,S.sources,product=S.get('project_definition',{}).get('product',''))
+   definition=S.get('project_definition',{})
+   result=assess(S.project,S.capacity,S.unit,S.sources,product=definition.get('product',''),feedstock=definition.get('feedstock',[]),requested=S.get('location_extra_candidates',[]))
    S['location_diagnostics']=result.get('errors',[])
    if not result.get('sites'):raise RuntimeError('No industrial candidates were retrieved.')
    return result
  if not S.get('manual') and st.button('Retry location research'):
   S.done.pop('locations_v586',None);S['location_attempted']=False;st.rerun()
+ if not S.get('manual'):
+  with st.expander('Add and evaluate another industrial location'):
+   extra_site=st.text_input('Industrial location to research',key='location_add_name',placeholder='Enter an industrial city or free zone')
+   if st.button('Research and compare location',disabled=not extra_site.strip()):
+    from location_screen import single
+    name=canonical_location(extra_site.strip())
+    if not single(name):st.error('Enter one industrial site name.')
+    else:
+     previous=S.get('location_extra_candidates',[])
+     if name not in previous and len(previous)>=5:st.warning('Up to five additional sites can be compared per project.')
+     else:
+      S['location_extra_candidates']=list(dict.fromkeys(previous+[name]))
+      S.done.pop('locations_v586',None);S['location_attempted']=False;st.rerun()
  result=S.done.get('locations_v586')
  if result is None and not S.get('location_attempted') and not S.get('manual'):
   S['location_attempted']=True;result=run_once('locations_v586',locations)
