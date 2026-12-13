@@ -156,7 +156,9 @@ def render(state,ask,register,go):
         st.caption('Scoring assumptions: low, medium and high burdens receive 9, 6 and 3 points. Service and electricity are averaged for operating cost. Maturity uses 9 for established operation, 6 for unconfirmed options and 5 for lower TRL. These are screening judgments with at least one class of uncertainty.')
         for row in study['sources']:
             st.markdown(f"[{row['title']}]({row['url']})")
-    if st.button('Suggest using AI',type='primary',disabled=bool(state.get('manual'))):
+    requested=st.button('Suggest using AI',type='primary',disabled=bool(state.get('manual')))
+    if requested or (not state.get('manual') and key+'_advice' not in state and not saved and not study['mode'].startswith('Manual')):
+
         with st.spinner('Checking route compatibility and commercial readiness…'):
             before=dict(state.get('ai_usage',{}))
             try:

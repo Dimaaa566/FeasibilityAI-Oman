@@ -152,6 +152,20 @@ def calculate_draft(draft, approved, capacity, validate):
             quantity, rate=spec.get('quantity'),spec.get('rate')
             if not all(_positive(x) for x in (quantity,rate)):
                 continue
+            # Waste intensity is not annual tonnage. Reject a mass balance
+            # inconsistent with the feed intensity, rather than silently rescaling it.
+            if key=='waste':
+                feed=draft.get('raw',{})
+                feed_quantity=feed.get('quantity') if feed.get('method')=='quantity_rate' else None
+                if _positive(feed_quantity) and quantity>feed_quantity:
+                    continue
+                # A very large waste/product ratio needs explicit mass-balance review.
+                # This guard does not apply to a user-supplied, approved value.
+                unit=str(spec.get('quantity_unit','')).casefold()
+                if unit in ('tonne/tonne','tonne/t','tonne/tonnes') and quantity>10:
+                    continue
+                if unit=='tonne/kg' and quantity>.01:
+                    continue
             value=quantity*rate
             basis=f"{PRODUCTS[key][2]}: {quantity:g} × {rate:g}. {basis}"
         elif method=='equipment_items' and key=='equipment':
@@ -245,3 +259,33 @@ def screening_range(key, value, bounds=None):
     if key=='utilization':
         hi=min(hi,1.)
     return {'low':lo,'high':hi,'range_basis':rule,'range_links':links}
+
+
+def dependent_screening(approved, capacity, validate):
+    """Generic conceptual cost equations; never overwrite supplied inputs."""
+    result={}
+    def get(k):
+        return (approved.get(k) or result.get(k) or {}).get('value')
+    def put(k,v,basis,drivers):
+        if k in approved or validate({'value':v},k) is None or v<=0:
+            return
+        result[k]={'value':v,'status':'Engineering estimate — screening assumption',
+                   'basis':basis,'links':[],'depends_on':drivers,
+                   **screening_range(k,v)}
+    equipment=get('equipment')
+    if _positive(equipment):
+        for key,rate in [('installation',.30),('construction',.25),('infrastructure',.20),
+                         ('engineering',.15),('maintenance',.04)]:
+            put(key,equipment*rate,f'Conceptual allowance: {rate:.0%} of bare equipment cost; verify scope and vendor quotations.','equipment'.split())
+    labor=get('labor')
+    if _positive(labor):
+        put('overhead',labor*.20,'Administrative allowance of 20% of production payroll; excludes maintenance.',['labor'])
+    utilization=get('utilization')
+    variable=['raw','logistics','other','waste']
+    fixed=['labor','maintenance','land','overhead']
+    pairs=[('energy','tariff'),('water','water_price'),('gas','gas_price')]
+    required=variable+fixed+[k for pair in pairs for k in pair]
+    if _positive(utilization) and all(get(k) is not None for k in required):
+        annual=capacity*utilization*(sum(get(k) for k in variable)+sum(get(q)*get(p) for q,p in pairs))+sum(get(k) for k in fixed)
+        put('working_capital',annual/12,'One month of modeled cash operating costs; replace with inventory and credit-cycle assessment.',required+['utilization','capacity'])
+    return result
