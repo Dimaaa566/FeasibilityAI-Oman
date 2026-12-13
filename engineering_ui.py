@@ -9,7 +9,7 @@ import streamlit as st
 from engineering_screen import route_error,conflict
 from engineering_research import discover, paths, suggest, ACTION, BAD
 from process_design import (matrix, metrics, WEIGHTS, design_context, design_package,
-                            profile_for, concept)
+                            profile_for, concept, inherited_specification)
 
 
 def signature(value):
@@ -94,21 +94,22 @@ def render(state,ask,register,go):
     market=state.done.get('commercial_basis',{})
     saved=state.done.get('engineering',{}).get('selected_route',{})
     base=signature([definition,market,state.site])
-    spec=state.get('grade_'+base,saved.get('context',{}).get('specification',''))
+    spec=state.get('grade_'+base,saved.get('context',{}).get('specification') or inherited_specification(definition))
     with st.expander('Approved basis and product specifications'):
         st.write(f"{definition['product']} · {state.site} · {market.get('channel') or 'Market under review'}")
         if market.get('scope'):st.write(market['scope'])
         with st.form('specs_'+base):
-            new=st.text_input('Grade, target size or delivery specification',value=spec)
+            st.caption('Automatically inherited from Project Definition. Edit only if a more precise grade or delivery requirement is known.')
+            new=st.text_input('Grade, target size or delivery specification (optional override)',value=spec)
             if st.form_submit_button('Apply specification'):
                 state['grade_'+base]=spec=new.strip()
     ctx=design_context(definition,market,state.site,spec)
-    key='eng72_'+signature([ctx,state.get('manual',False)])
+    key='eng74_'+signature([ctx,state.get('manual',False)])
     st.caption(f"{ctx['product']} · {ctx['capacity']:,.2f} {ctx['unit']}/year · {ctx['capacity']/ctx['hours']:,.3f} {ctx['unit']}/h at nameplate")
     if key not in state:
         with st.spinner('Reviewing production routes and equipment for each duty…'):
-            urls=definition['approved_inputs']['capacity'].get('links',[])
-            sources=[r for r in state.sources if r['url'] in urls]
+            urls={url for item in definition['approved_inputs'].values() for url in item.get('links',[])}
+            sources=[r for r in state.sources if r['url'] in urls or r.get('topic') in ('identity','project','definition','capacity')]
             state[key]=discover(ctx,ask,register,state.get('manual',False),sources)
     study=state[key]
     stages=study['stages']

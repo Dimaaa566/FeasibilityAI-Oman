@@ -234,7 +234,7 @@ def location_proposals(approved):
 
 def official_source(url):
     host=(urlsplit(url).hostname or '').removeprefix('www.')
-    return host in {'opaz.gov.om','madayn.om','hydrom.om','fm.gov.om','apsr.om','mem.gov.om','soharportandfreezone.om'} or host.endswith('.gov.om')
+    return host in {'opaz.gov.om','madayn.om','hydrom.om','fm.gov.om','apsr.om','mem.gov.om','soharportandfreezone.om','oq.com'} or host.endswith('.gov.om')
 
 
 def profile_rows(name, profile):
@@ -266,9 +266,12 @@ def fresh_profile(name, url):
         return []
 
 
-def assess(project, capacity, unit, sources, product=''):
+def assess(project, capacity, unit, sources, product='', feedstock=(), requested=()):
     """Discover sites first, then score the information available for each site."""
     from location_catalog import SITES, OPAZ, MADAYN, HYDROM, CHECKED, ENV_PERMIT, MADAYN_SERVICES, DUQM_RENT, CLAY_DEPOSITS, CLAY_PROCESS
+    materials=[str(x).strip()[:100] for x in (feedstock or ()) if isinstance(x,str) and x.strip()][:5]
+    material_words=set().union(*(project_signals(x) for x in materials)) if materials else set()
+    material_words-={'material','raw','water','air','additive','additives','chemical','chemicals','powder','grade','elemental'}
     words=project_signals(product or project)
     green_ammonia='green' in words and 'ammonia' in words
     fired_clay={'clay','brick'}<=words
@@ -278,16 +281,25 @@ def assess(project, capacity, unit, sources, product=''):
         'Confirm the specific raw materials and grades once the preliminary production route is defined.')
     material_query=('electrolytic hydrogen nitrogen air separation' if green_ammonia else
                     'brick grade clay shale quarry supply' if fired_clay else f'{product or project} raw materials suppliers')
+    if materials and not (green_ammonia or fired_clay):
+        material_query=' '.join(materials)
+        requirements='Preliminary identified feedstocks: '+', '.join(materials)+'. Confirm grades, commercial availability and delivered costs.'
     renewable=bool(words & {'green','hydrogen','electrolysis'})
     gas_screen=bool(words & {'brick','ceramic','kiln','cement','gas'})
     basis='Gas is screened as a potential kiln or fuel input; confirm the final route.' if gas_screen else 'Gas is outside the base screening score until a route specifies gas usage.'
     weights=LOCATION_WEIGHTS if gas_screen else {key:value*100/94 for key,value in LOCATION_WEIGHTS.items() if key!='Gas'}
     queries=[f'{project} Oman industrial city free zone project feedstock utilities',
              f'{project} site:opaz.gov.om Oman industrial location',
-             f'{project} site:madayn.om industrial city construction materials',
+             f'{product or project} site:madayn.om industrial city manufacturing suppliers',
+             f'Oman {material_query} producers suppliers industrial port free zone',
+             f'Oman {material_query} industrial cluster refinery manufacturing site:opaz.gov.om',
+             f'Oman {material_query} industries site:soharportandfreezone.om',
+             f'Oman {material_query} producer industrial site:oq.com',
              'Oman industrial city free zone official sites site:opaz.gov.om',
              f'{project} Oman hydrogen project Duqm Dhofar site:hydrom.om']
-    live,errors=search(queries,timeout=16)
+    requested_names=[canonical_location(x) for x in requested if single(x)][:5]
+    queries.extend(f'{name} Oman industrial zone {material_query} utilities industrial land official' for name in requested_names)
+    live,errors=search(queries,timeout=20)
     registered=register(live,sources)
     profile_by_name=dict(SITES)
     # Add site names found by live official directories. Unproven sites remain leads.
@@ -299,6 +311,12 @@ def assess(project, capacity, unit, sources, product=''):
                 continue
             profile_by_name[name]={'url':row['url'],'facts':{}}
 
+    # User-added sites remain assessable even when no official page was retrieved.
+    # Never assign a fictitious official profile or score to an unverified site.
+    for name in requested_names:
+        if name not in profile_by_name:
+            row=next((r for r in registered if official_source(r['url']) and is_geographic_site(name,r)),None)
+            profile_by_name[name]={'url':row['url'] if row else '', 'facts':{}}
     ranked=[]
     for name,profile in profile_by_name.items():
         observations=profile_rows(name,profile)
@@ -310,14 +328,18 @@ def assess(project, capacity, unit, sources, product=''):
                           for row in observations+linked)
             priority=(int(precedent),int('Free Zone' in name or 'Economic Zone' in name),local_exact)
         else:
-            sector_fit=any(re.search(r'building materials|cement products|brick|ceramic',row['text'],re.I) for row in observations+linked)
-            priority=(int(local_exact>=1),int(sector_fit),local_exact)
+            supply_fit=max((len(material_words & project_signals(row['text'])) for row in observations+linked),default=0)
+            sector_fit=int(fired_clay and any(re.search(r'building materials|cement products|brick|ceramic',row['text'],re.I) for row in observations+linked))
+            priority=(int(supply_fit>0),int(local_exact>=1),supply_fit,local_exact,sector_fit)
         ranked.append((priority,name,profile,observations,linked))
-    ordered=sorted(ranked,key=lambda item:(tuple(-v for v in item[0]),-len(item[3]),norm(item[1])))[:4]
+    ordered=sorted(ranked,key=lambda item:(tuple(-v for v in item[0]),-len(item[3]),norm(item[1])))[:6]
+    # Retain every established national free/economic zone and explicitly requested site.
+    included={item[1] for item in ordered}
+    ordered.extend(item for item in ranked if item[1] not in included and (item[1] in requested_names or ('Free Zone' in item[1] or 'Economic Zone' in item[1]) and item[1] in SITES))
     def refresh(item):
         _, name, profile, _, _ = item
         urls = {profile['url'], *(url for _, url in profile.get('operator_evidence', {}).values())}
-        return [row for url in sorted(urls) for row in fresh_profile(name,url)]
+        return [row for url in sorted(urls) if url for row in fresh_profile(name,url)]
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         fresh=list(pool.map(refresh,ordered))
@@ -325,8 +347,9 @@ def assess(project, capacity, unit, sources, product=''):
     target=[]
     for _,name,profile,_,_ in ordered:
         host=urlsplit(profile['url']).hostname
-        target.extend([f'{name} {project} {material_query} electricity process water capacity site:{host}',
-                       f'{name} annual industrial land rent usufruct environmental permit EIA site:{host}'])
+        scope=f' site:{host}' if host else ''
+        target.extend([f'{name} {project} {material_query} electricity process water capacity'+scope,
+                       f'{name} annual industrial land rent usufruct environmental permit EIA'+scope])
     target.extend([f'Oman {material_query} industrial source production project',
                    'Oman industrial environmental permit EIA infrastructure electricity water utility connections Madayn OPAZ'])
     extra,extra_errors=search(target,timeout=14)
@@ -377,9 +400,10 @@ def assess(project, capacity, unit, sources, product=''):
             provider=next((r for r in rows if r.get('operator_criterion')==key),None)
             found=next((r for r in rows if not r.get('criterion') and not r.get('operator_criterion')
                         and not r.get('precedent') and r.get('kind')!='Published contextual evidence'
-                        and official_source(r['url']) and re.search(pattern,r['text'],re.I)
+                        and official_source(r['url']) and (re.search(pattern,r['text'],re.I) or (key=='Feedstock' and material_words and material_words & project_signals(r['text'])))
                         and (key!='Feedstock' or (green_ammonia and re.search(r'hydrogen.{0,100}(?:supply|electrolys)',r['text'],re.I))
-                             or (fired_clay and re.search(r'(?:clay|shale).{0,100}(?:quarry|supplier|extract|mining|deposit)',r['text'],re.I)))),None)
+                             or (fired_clay and re.search(r'(?:clay|shale).{0,100}(?:quarry|supplier|extract|mining|deposit)',r['text'],re.I))
+                             or (material_words and material_words & project_signals(r['text']) and re.search(r'\b(?:supplier|supply|producer|production|recovery|manufactur\w*)\b',r['text'],re.I)))),None)
             found=found or provider
             ref=exact or precedent or found
             if ref:

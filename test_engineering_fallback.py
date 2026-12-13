@@ -318,3 +318,110 @@ def test_price_proposal_normalizes_units_and_flags_missing_evidence():
         assert abs(p['value']/expected-1)<.0001 and p['low']<p['value']<p['high']
     p=selling_proposal('Steel','304','tonne',[row],[],{},100)
     assert 'cost-based' in p['label'] and not p['links']
+
+
+def test_conceptual_design_basis_generic_units_and_preservation():
+    from benchmarks import conceptual_design_basis
+    result=conceptual_design_basis({},'tonne')
+    assert result['capacity']['value']==2000
+    assert result['hours']['value']==2000
+    assert result['utilization']['value']==.85
+    assert result['years']['value']==15
+    assert all(not item['links'] for item in result.values())
+    assert conceptual_design_basis({},'kg')['capacity']['value']==2000000
+    assert conceptual_design_basis({},'piece')['capacity']['value']==200000
+    assert 'capacity' not in conceptual_design_basis({},'unknown dimension')
+    existing={'capacity':{'value':12000,'status':'Published comparator','links':['https://example.com']},
+              'hours':{'value':6000}}
+    updated=conceptual_design_basis(existing,'tonne')
+    assert updated['capacity']==existing['capacity']
+    assert updated['hours']==existing['hours']
+    assert conceptual_design_basis({},'tonne',{'hours':4000})['capacity']['value']==4000
+
+
+def test_location_supplier_discovery_retains_zones_and_user_candidates(monkeypatch):
+    import location_screen as loc
+    calls=[]
+    def search(queries,timeout=24):
+        calls.extend(queries)
+        return [dict(title='Sohar Free Zone',url='https://example.invalid',text='Unverified source'),
+                dict(title='Sohar Free Zone',url='https://oq.com/test-fixture',
+                     text='Sohar Free Zone polymer production and supplier availability.'),
+                dict(title='Example Industrial City',url='https://madayn.om/test-fixture',
+                     text='Example Industrial City electricity and water supply.')], []
+    monkeypatch.setattr(loc,'search',search)
+    monkeypatch.setattr(loc,'fresh_profile',lambda *args:[])
+    result=loc.assess('Packaging project',1000,'tonne',[],product='Packaging',feedstock=['polymer'],
+                      requested=['Example Industrial City','Unverified Industrial Park'])
+    sites={s['name']:s for s in result['sites']}
+    assert {'Sohar Free Zone','Salalah Free Zone','Special Economic Zone at Duqm','Example Industrial City','Unverified Industrial Park'}<=set(sites)
+    assert sites['Sohar Free Zone']['criteria']['Feedstock']['status']=='indicative'
+    assert sites['Example Industrial City']['criteria']['Energy']['score'] is not None
+    assert sites['Unverified Industrial Park']['criteria']['Feedstock']['score'] is None
+    assert any('polymer' in q and 'supplier' in q for q in calls)
+    assert any('Example Industrial City' in q for q in calls)
+    assert 'polymer' in result['feedstock_basis']
+
+
+def test_capacity_search_recognizes_commercial_finished_product_rate():
+    from benchmarks import throughput
+    rows=[dict(id=1,title='Packaging film production line',url='https://example.invalid/fixture',
+               text='Packaging film rated output is 500 kg/hour.')]
+    result=throughput('Packaging film','tonne',rows,{'value':6000})
+    assert result['value']==3000
+    assert result['source_ids']==[1]
+
+
+def test_unfamiliar_engineering_concepts_generate_reviewable_package(monkeypatch):
+    import engineering_research as er
+    from process_design import design_package
+    ctx=dict(project='Synthetic precision ceramic component',product='Precision ceramic component',
+             feed=['ceramic powder'],routes=[],market={},specification='',sector='Manufacturing',
+             site='Test site',capacity=12000.,hours=6000.,unit='tonne',utilization=.8)
+    monkeypatch.setattr(er,'seed',lambda ctx:{})
+    monkeypatch.setattr(er,'query',lambda *args:([],[]))
+    def option(name,equipment):
+        return dict(name=name,equipment=equipment,resources='Raw materials and electricity',
+                    quality='Inspect dimensions',impact='Collect dust',scale='continuous',classes='2222222')
+    payload={'stages':[dict(stage='Forming',purpose='Shape the component',
+                           technologies=[option('Die pressing','Hydraulic press'),option('Extrusion forming','Screw extruder')]),
+                       dict(stage='Finishing',purpose='Meet dimensional specification',
+                            technologies=[option('Precision grinding','Surface grinder')])]}
+    study=er.discover(ctx,lambda *args:payload,lambda *args:[])
+    assert len(study['stages'])==2
+    assert len(study['stages']['Forming'])==2
+    assert 'unverified' in study['mode']
+    assert all(not o['sources'] and 'unverified' in study['mode'] for opts in study['stages'].values() for o in opts)
+    selected={stage:opts[0] for stage,opts in study['stages'].items()}
+    route=design_package(ctx,selected,{},'Synthetic preliminary fixture')
+    assert len(route['equipment_schedule'])==2
+    assert 'digraph' in route['bfd']
+    assert er.paths(study['stages'],ctx)
+    assert er.suggest(ctx,study,lambda *args:None)[0]
+
+
+def test_nested_unfamiliar_schema_recovers_and_builds_package(monkeypatch):
+    import engineering_research as er
+    from process_design import design_context, design_package
+    definition=dict(name='Specialty granule plant',product='Specialty granules',sector='Manufacturing',
+                    feedstock=['Mineral powder'],routes=['Granulation'],overview='Granular product for industrial use',
+                    specification='Controlled particle size',unit='tonne',
+                    approved_inputs={k:dict(value=v) for k,v in dict(capacity=15000,hours=6000,utilization=.85).items()})
+    ctx=design_context(definition,{},'Test site')
+    assert 'Controlled particle size' in ctx['specification'] and definition['overview'] in ctx['specification']
+    assert ctx['feed']==definition['feedstock'] and ctx['routes']==definition['routes']
+    monkeypatch.setattr(er,'seed',lambda ctx:{})
+    monkeypatch.setattr(er,'query',lambda *args:([],[]))
+    payload={'data':{'process_sequence':[{'stage_name':'Granulation','objective':'Form granules',
+               'alternatives':[{'technology':'Wet granulation','machinery':['High shear mixer','Granulator'],
+                                'utilities':['Water','Electricity'],'ratings':[2,2,2,2,2,2,2]},
+                               {'technology':'Roll compaction','equipment':'Roll press'}]},
+              {'stage_name':'Screening','options':[{'technology_name':'Vibratory screening','equipment_name':'Vibrating sieve'}]}]}}
+    study=er.discover(ctx,lambda *args:payload,lambda *args:[])
+    assert len(study['stages'])==2 and len(study['stages']['Granulation'])==2
+    assert all(not o['sources'] for opts in study['stages'].values() for o in opts)
+    selected={stage:opts[0] for stage,opts in study['stages'].items()}
+    package=design_package(ctx,selected,{},'Synthetic fixture')
+    assert len(package['equipment_schedule'])==2 and 'digraph' in package['bfd']
+    assert er.paths(study['stages'],ctx)
+    assert er.suggest(ctx,study,lambda *args:None)[0]

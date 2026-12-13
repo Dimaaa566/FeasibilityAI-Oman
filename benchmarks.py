@@ -138,3 +138,39 @@ def product_match(product,text):
     terms=product_terms(product)
     words=set(re.findall(r'[a-z0-9]+',text.lower().replace('aluminum','aluminium')))
     return bool(terms) and all(t in words or t+'s' in words for t in terms)
+
+
+def conceptual_design_basis(recommendations, unit, entered=None):
+    """Fill gaps with an explicitly hypothetical, single-line screening scenario.
+    Never infer a commercial scale or claim a published benchmark without evidence.
+    Nameplate is scheduled throughput times hours; utilization is separate.
+    """
+    from math import isfinite
+    from design_units import canonical_unit
+    entered = entered or {}
+    result = dict(recommendations)
+    def valid(key, value):
+        return (type(value) in (int,float) and isfinite(value) and value>0
+                and (key!='hours' or value<=8760)
+                and (key!='utilization' or value<=1)
+                and (key!='years' or (value<=100 and int(value)==value)))
+    def add(key, value, basis):
+        if not valid(key,result.get(key,{}).get('value')):
+            result[key] = dict(value=value, status='Conceptual screening assumption — approval required',
+                               basis='Conceptual scenario, not a published benchmark. '+basis, links=[])
+    add('hours', 2000., 'Assume one eight-hour shift for 250 working days per year; revise for the actual schedule.')
+    add('utilization', .85, 'Assume 85% of scheduled nameplate output; review ramp-up, downtime and market demand.')
+    add('years', 15, 'Assume a 15-year economic study horizon; confirm equipment life and replacement costs.')
+    if not valid('capacity', result.get('capacity',{}).get('value')):
+        hours = entered.get('hours')
+        if not valid('hours',hours):hours=result['hours']['value']
+        # Generic reference line, not a project-specific equipment specification.
+        groups = (('tonne',1.),('m3',1.),('piece',100.))
+        for source,rate in groups:
+            try: factor=unit_factor(source,unit)
+            except ValueError:continue
+            add('capacity',rate*factor*hours,
+                f'Illustrative single-line scale of {rate:g} {source}/hour × {hours:g} scheduled hours/year × {factor:g} unit conversion. Not a verified equipment rating or optimal plant size. Replace with vendor, demand or design data; utilization is applied separately.')
+            break
+        # Unknown dimensions must not receive arbitrary cross-dimensional conversions.
+    return result
