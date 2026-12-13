@@ -289,3 +289,36 @@ def export_price_comparisons(project, target_unit, records, compatible_codes=())
                 range_links=list(dict.fromkeys(row['links'][0] for row in periods.values())))
         offers.append(current)
     return offers
+
+
+def selling_proposal(product, specification, unit, records, codes, observation, msp):
+    """Keep market comparisons separate from a cost-based trial price."""
+    from urllib.parse import urlsplit
+    offers = export_price_comparisons(product, unit, records, codes)
+    offers = [row for row in offers if any('HS '+code+' ' in row['label'] for code in codes)]
+    quote = str(observation.get('quote', '')).casefold()
+    terms = set(re.findall(r'[a-z0-9]+', product.casefold())) - {'production','manufacturing','plant'}
+    grade = set(re.findall(r'[a-z0-9]+', specification.casefold()))
+    sources = [urlsplit(url) for url in observation.get('links', []) if url != CBO_PEG]
+    credible = any(url.scheme == 'https' and (url.hostname or '').endswith(
+        ('.gov.om','.gov','.worldbank.org','.un.org','.europa.eu','.iea.org','.oecd.org')) for url in sources)
+    if (credible and terms and (terms | grade).issubset(set(re.findall(r'[a-z0-9]+',quote)))
+            and re.search(r'price|sold|sales|offtake',quote)
+            and not re.search(r'production cost|minimum selling|forecast|target price|projected',quote)
+            and observation.get('value',0)>0):
+        row = dict(observation)
+        label = 'Published price comparison'
+    elif offers:
+        row = dict(max(offers,key=lambda item:item['period']))
+        label = 'Preliminary export benchmark'
+        row['basis'] += ' Confirm grade and delivery terms against '+(specification or product)+'.'
+    else:
+        if not math.isfinite(msp) or msp <= 0:
+            return None
+        row = dict(value=msp*1.10,links=[],basis='No comparable price verified. Trial price = 110% of zero-NPV selling price. The 10% allowance is hypothetical and cannot establish demand or profitability.')
+        label = 'Preliminary cost-based assumption'
+    value = row['value']
+    if row.get('low',value) >= row.get('high',value):
+        row.update(low=.8*value,high=1.2*value,range_basis='Illustrative ±20% sensitivity range.')
+    row.update(status='User scenario assumption — '+label, label=label)
+    return row
