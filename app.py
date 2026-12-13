@@ -12,7 +12,7 @@ from evidence_selection import COSTS, relevant, hydrate_passages
 from screening import FACTORS, PRODUCTS, STRESS_INPUTS, calculate_draft, draft_inputs, portable_estimate, screening_range, dependent_screening
 from cloud_ai import complete, parse_object, observe_calls, QuotaUnavailable, RequestTooLarge, InvalidCompletion
 from cache_store import cached
-from benchmarks import industry_estimates, throughput, RATE
+from benchmarks import industry_estimates, throughput, RATE, conceptual_design_basis
 from design_research import design_observation, restore_snapshot, operating_evidence
 from identification import identify, name_parts, project_evidence, compatible_passages, log
 st.set_page_config(page_title='FeasibilityAI | Oman',layout='wide')
@@ -502,7 +502,7 @@ if S.step==0:
    if 'capacity' not in recommendations:
     rate=throughput(product,unit,eligible,recommendations.get('hours'))
     if rate:recommendations['capacity']=rate
-    else:st.info('No matching annual output or usable equipment rate was verified. Capacity remains editable.')
+    else:st.info('No matching published annual output or equipment rate was verified. A conceptual screening scale will be proposed for supported production units.')
    capacity_item=recommendations.get('capacity')
    if capacity_item:
     origin=next((r for r in eligible if r['id'] in capacity_item.get('source_ids',[])),None)
@@ -513,6 +513,7 @@ if S.step==0:
    recommendations.setdefault('utilization',{'value':.90,'status':'Reference screening assumption — approval required',
       'basis':'NREL Table 1 uses a 90% on-stream basis. Confirm utilization in Economic Assessment.',
       'links':['https://www.nrel.gov/docs/fy15osti/62402.pdf#page=17']})
+   recommendations=conceptual_design_basis(recommendations,unit,{'hours':S.get('definition_hours')})
    S['definition_research_seconds']=monotonic()-started
    S['definition_recommendations']={'signature':signature,'values':recommendations}
    log.warning('project evidence sources=%d eligible=%d basis=%s',len(selected),len(eligible),
@@ -583,6 +584,9 @@ if S.step==0:
   if 'utilization' not in imported and 'utilization' not in suggested:st.caption('90% is a preliminary utilization assumption. Confirm or edit.')
   if 'unit' in imported and unit.strip()!=imported['unit']['value']:
    st.error('Change the production unit in the upload review to recheck linked quantities.');ready=False
+ if not upload:
+  if S.get('definition_utilization') is None:S.definition_utilization=90.
+  st.number_input('Capacity utilization (%)',min_value=.01,max_value=100.,key='definition_utilization')
  inputs['utilization']=S['definition_utilization'] or 90.
  if inputs['capacity']:
   st.caption(f"Nameplate capacity: {inputs['capacity']:,.2f}".rstrip('0').rstrip('.')+f" {unit}/year")
@@ -608,7 +612,7 @@ if S.step==0:
    candidate=suggested.get(key,{})
    linked=candidate.get('links') or [row['url'] for row in evidence(candidate)]
    approved[key]=({'value':value,'status':candidate['status'],'basis':candidate['basis'],'links':linked}
-                  if value==candidate.get('value') and (linked or evidence(candidate)) else
+                  if value==candidate.get('value') and (linked or evidence(candidate) or candidate.get('status')=='Conceptual screening assumption — approval required') else
                   {'value':value,'status':'User approved','basis':'User-entered project design basis.','links':[]})
   for k in values:
    if k in imported and values[k]==imported[k]['value']:approved[k]=imported[k]
