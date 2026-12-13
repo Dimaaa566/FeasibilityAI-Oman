@@ -13,15 +13,28 @@ def make_pdf(report):
         from reportlab.platypus import Table, TableStyle
         from reportlab.lib import colors
         story.append(Paragraph("Block flow diagram · main production stages",styles["Heading2"]))
+        import re
+        import json
+        dot=route.get("bfd","")
+        nodes={}
         blocks=[]
-        for stage in stages:
-            if blocks:
-                blocks.append([Paragraph("&#8595;",styles["BodyText"])])
-            caption=escape(str(stage["Stage"]))+" · "+escape(str(stage["Technology"]))
-            blocks.append([Paragraph(caption,styles["BodyText"])])
-        diagram=Table(blocks,colWidths=[390])
-        diagram.setStyle(TableStyle([("BACKGROUND",(0,i),(0,i),colors.HexColor("#dcefed"))
-                                     for i in range(0,len(blocks),2)]))
+        for line in dot.splitlines():
+            node=re.match(r'(\w+) \[label=',line)
+            if node:
+                nodes[node[1]]=json.JSONDecoder().raw_decode(line[node.end():])[0]
+        for line in dot.splitlines():
+            edge=re.match(r'(\w+) -> (\w+)',line)
+            if not edge:
+                continue
+            stream=re.search(r'label="([^"]+)"',line)
+            flow=[nodes[edge[1]],(stream[1]+" " if stream else "")+"→",nodes[edge[2]]]
+            blocks.append([Paragraph(escape(item).replace("\n","<br/>"),styles["BodyText"]) for item in flow])
+        if not blocks:
+            blocks=[[Paragraph(escape(str(row["Stage"])),styles["BodyText"]),"",
+                     Paragraph(escape(str(row["Technology"])),styles["BodyText"])] for row in stages]
+        diagram=Table(blocks,colWidths=[155,85,155])
+        diagram.setStyle(TableStyle([("BACKGROUND",(i,0),(i,-1),colors.HexColor("#dcefed")) for i in (0,2)]
+                                   +[("LINEBELOW",(0,0),(-1,-1),1,colors.white)]))
         story.append(diagram)
     def emit(value, prefix=""):
         if isinstance(value, dict):
