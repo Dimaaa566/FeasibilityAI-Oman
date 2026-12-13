@@ -62,7 +62,8 @@ def test_location_research_retains_shortlist_without_complete_evidence(monkeypat
  assert 'Brick-grade clay or shale' in clay['feedstock_basis']
  assert all(s['criteria']['Feedstock']['status']=='pending' and
             s['criteria']['Feedstock']['source_ids'] for s in clay['sites'])
- priced=next(x for x in clay['sites'] if x['economic_parameters']['land_rate']['value'])
+ priced=next(x for x in clay['sites'] if x['economic_parameters']['land_rate']['value']==1)
+ assert any(x['name']=='Special Economic Zone at Duqm' for x in clay['sites'])
  ls.apply_plot_area(priced,20000)
  assert priced['economic_parameters']['land']['value']==20000
  assert priced['economic_parameters']['land']['status']=='Engineering estimate'
