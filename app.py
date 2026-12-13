@@ -586,7 +586,7 @@ if S.step==0:
    st.error('Change the production unit in the upload review to recheck linked quantities.');ready=False
  if not upload:
   if S.get('definition_utilization') is None:S.definition_utilization=90.
-  st.number_input('Capacity utilization (%)',min_value=.01,max_value=100.,key='definition_utilization')
+  st.number_input('Design capacity utilization (%)',min_value=.01,max_value=100.,key='definition_utilization',help='Preliminary design basis; the approved economic baseline can be revised in Economic Assessment.')
  inputs['utilization']=S['definition_utilization'] or 90.
  if inputs['capacity']:
   st.caption(f"Nameplate capacity: {inputs['capacity']:,.2f}".rstrip('0').rstrip('.')+f" {unit}/year")
