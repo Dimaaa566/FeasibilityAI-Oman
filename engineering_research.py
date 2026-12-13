@@ -12,7 +12,7 @@ from research import collect
 from industry_sources import archived
 
 BAD=re.compile(r'\b(?:none|unknown|unspecified|tbd|n/a|not available|not provided|additives?|reagents?|binders?|feedstock|raw materials?)\b',re.I)
-ACTION=re.compile(r'\b(?:[\w-]+(?:ing|ation|lysis|sion|ization|isation|forming)|mill|furnace|reactor|kiln|press|extruder|dryer|separator|filter|crusher|pump|sieve|column|cooler|condenser|tank|centrifuge|sorter|compressor|oven|mixer|cell|membrane|exchange|osmosis|adsorption|absorption|synthesis|casting|smelter|cyclone|sinter|flotation|roaster|flaker|grinder|distiller|expeller|evaporator|classifier|electroly[sz]er|crystallizer)\b',re.I)
+ACTION=re.compile(r'\b(?:[\w-]+(?:ing|ation|lysis|sion|ization|isation|forming)|compaction|granulator|compactor|agglomerator|pelletizer|pelletiser|atomizer|atomiser|blender|homogenizer|homogeniser|mill|furnace|reactor|kiln|press|extruder|dryer|separator|filter|crusher|pump|sieve|column|cooler|condenser|tank|centrifuge|sorter|compressor|oven|mixer|cell|membrane|exchange|osmosis|adsorption|absorption|synthesis|casting|smelter|cyclone|sinter|flotation|roaster|flaker|grinder|distiller|expeller|evaporator|classifier|electroly[sz]er|crystallizer)\b',re.I)
 
 
 def clean(x):
