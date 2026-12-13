@@ -57,44 +57,107 @@ def commercial(name,row):
     return ''
 
 
+def normalize_stages(payload):
+    """Normalize common provider JSON envelopes without trusting source claims."""
+    def fields(obj):
+        return {re.sub(r'[\s-]+','_',str(k).lower()):v for k,v in obj.items()} if isinstance(obj,dict) else {}
+    def pick(obj,*keys):
+        return next((obj[k] for k in keys if k in obj and obj[k] is not None),None)
+    def words(value):
+        if isinstance(value,str):return value.strip()
+        if isinstance(value,list):return '; '.join(filter(None,map(words,value)))
+        if isinstance(value,dict):return words(pick(fields(value),'name','value','description','type','equipment','technology'))
+        return ''
+    def sequence(value,label):
+        if isinstance(value,list):return value
+        if isinstance(value,dict):
+            f=fields(value)
+            if pick(f,'name','stage','stage_name','operation','technology','equipment') is not None:return [value]
+            return [{label:k,**v} if isinstance(v,dict) else {label:k,'technologies':v} for k,v in value.items()]
+        return []
+    root=payload
+    for _ in range(5):
+        if isinstance(root,list):break
+        f=fields(root)
+        nxt=pick(f,'stages','process_stages','manufacturing_stages','unit_operations','process_sequence','steps','operations','process','process_flow','route','result','data','engineering_assessment','manufacturing_process')
+        if nxt is None:break
+        root=nxt
+    normalized=[]
+    for raw in sequence(root,'stage'):
+        p=fields(raw)
+        stage=words(pick(p,'stage','stage_name','name','operation','unit_operation','step','title'))
+        purpose=words(pick(p,'purpose','description','objective','function','reason'))
+        options=pick(p,'technologies','technology_options','alternatives','options','methods','equipment_options')
+        if options is None:options=[p]
+        elif isinstance(options,dict):
+            options=sequence(options,'name')
+        if not isinstance(options,list):continue
+        out=[]
+        for entry in options[:4]:
+            o=fields(entry) if isinstance(entry,dict) else {'name':entry}
+            name=words(pick(o,'name','technology','technology_name','method','process','option'))
+            equipment=words(pick(o,'equipment','equipment_name','machinery','machine','machines','unit','main_equipment'))
+            if not equipment:equipment=words(pick(p,'equipment','machinery','machines','main_equipment'))
+            classes=pick(o,'classes','screening_classes','ratings')
+            if isinstance(classes,list):classes=''.join(str(x) for x in classes)
+            if isinstance(classes,str):classes=re.sub(r'[\s,;\[\]]','',classes)
+            out.append(dict(name=name,equipment=equipment,
+                resources=words(pick(o,'resources','resource','inputs','utilities','requirements')),
+                quality=words(pick(o,'quality','quality_control','control','quality_check')),
+                impact=words(pick(o,'impact','environment','environmental_impact','environmental_control','safety')),
+                scale=words(pick(o,'scale','scalability','mode','operating_mode')),
+                classes=classes))
+        normalized.append(dict(stage=stage,purpose=purpose,technologies=out))
+    return normalized
+
+
 def candidates(payload,ctx,preliminary=False):
+    from collections import Counter
     banned={token(x) for x in [ctx['product'],*ctx['feed']]}
-    if not isinstance(payload,dict):
-        return {}
     stages={}
-    for part in payload.get('stages',[]) if isinstance(payload.get('stages'),list) else []:
-        if not isinstance(part,dict):
-            continue
+    rejected=Counter()
+    for part in normalize_stages(payload):
         stage=clean(part.get('stage'))
-        reason=clean(part.get('purpose'))
-        options=part.get('technologies')
-        if stage and token(stage) in {token(s) for s in stages}:continue
-        if not stage or not reason or not isinstance(options,list) or token(stage) in banned:
-            continue
-        for row in options[:4]:
-            if not isinstance(row,dict):
-                continue
+        reason=part.get('purpose') or ('Review the '+stage+' duty' if preliminary else '')
+        if not stage or not reason or token(stage) in banned:
+            rejected['stage']+=1;continue
+        stage=next((s for s in stages if token(s)==token(stage)),stage)
+        for row in part['technologies']:
             name,equipment=[clean(row.get(k)) for k in ('name','equipment')]
-            # Materials are legitimate resource descriptions, not technology names.
             def description(key):
                 value=row.get(key)
                 return ' '.join(value.split())[:180] if isinstance(value,str) and value.strip() and not re.fullmatch(r'none|unknown|unspecified|tbd|n/a',value.strip(),re.I) else ''
             resource,quality,impact,scale=[description(k) for k in ('resources','quality','impact','scale')]
             classes=str(row.get('classes',''))
+            recovered=False
+            if preliminary:
+                if not resource or not quality or not impact or not scale or not re.fullmatch('[123]{7}',classes):recovered=True
+                resource=resource or 'Verify material and utility requirements'
+                quality=quality or 'Verify product quality and operating limits'
+                impact=impact or 'Review environmental and process safety controls'
+                scale=scale or 'Verify supplier capacity and operating mode'
+                if not re.fullmatch('[123]{7}',classes):classes='2222222'
             if not all([name,equipment,resource,quality,impact,scale]) or not re.fullmatch('[123]{7}',classes):
-                continue
+                rejected['missing_fields']+=1;continue
             if token(name) in banned or token(equipment) in banned or not ACTION.search(name) or not ACTION.search(equipment):
-                continue
+                rejected['not_operation_or_equipment']+=1;continue
             if re.search(r'\b(?:resin|lubricant|plasticizer|filler|pigment|ingredient|stabilizer|catalyst|salt|solution|powder)$',name,re.I):
-                continue
+                rejected['material_name']+=1;continue
             if not preliminary and re.search(r'\b(?:dosing|coating|additive|blending|packaging|filling)\b',stage+' '+name,re.I) and not re.search(
                 r'coat|additive|blend|dosage|packag|bagged|bottl',ctx['specification']+' '+ctx['project']+' '+ctx['product']+' '+str(ctx['market'])+' '+str(ctx['feed'])+' '+str(ctx['routes']),re.I):
-                continue
-            if any(re.search(r'\d',s) for s in (quality,impact,resource,scale)):
-                continue
+                rejected['optional_duty']+=1;continue
+            if any(re.search(r'\d',v) for v in (quality,impact,resource,scale)):
+                if not preliminary:
+                    rejected['numeric_description']+=1;continue
+                # Qualitative fallback never transfers unverified numerical claims.
+                resource,quality,impact,scale=[v if not re.search(r'\d',v) else 'Verify supplier and project requirements' for v in (resource,quality,impact,scale)]
+                recovered=True
             option=concept(name,equipment,resource,quality,impact,classes,scale)
-            option['purpose']=reason
-            stages.setdefault(stage,[]).append(option)
+            option['purpose']=reason[:180]
+            if recovered:option['warning']='Preliminary screening: missing details require verification; neutral ratings used where necessary.'
+            if not any(token(o['name'])==token(name) for o in stages.get(stage,[])):
+                stages.setdefault(stage,[]).append(option)
+    log.warning('engineering schema accepted=%d rejected=%s',len(stages),dict(rejected))
     return stages
 
 
@@ -208,7 +271,7 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
     relevant_rows=list({r['id']:r for group in zip_longest(*[v[:3] for v in evidence.values()]) for r in group if r}.values())
     if relevant_rows and (proposed or not rows):
         try:
-            reviewed=candidates(ask(prompt+' Refine alternatives for these duties only: '+json.dumps(list(duties)),relevant_rows[:16]),ctx)
+            reviewed=candidates(ask(prompt+' Refine alternatives for these duties only: '+json.dumps(list(duties)),relevant_rows[:6]),ctx,preliminary=not bool(initial))
             for stage,options in reviewed.items():
                 if stage in duties:
                     proposed.setdefault(stage,[]).extend(options)
