@@ -103,7 +103,8 @@ def standard_stages(profile):
 
 
 def inherited_specification(definition):
-    return definition.get('specification') or definition.get('overview') or definition.get('product','')
+    parts=[definition.get('product',''),definition.get('specification',''),definition.get('overview','')]
+    return ' · '.join(dict.fromkeys(str(x).strip() for x in parts if x and str(x).strip()))
 
 
 def design_context(definition,market,site,specification=''):
