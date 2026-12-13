@@ -337,3 +337,36 @@ def test_conceptual_design_basis_generic_units_and_preservation():
     assert updated['capacity']==existing['capacity']
     assert updated['hours']==existing['hours']
     assert conceptual_design_basis({},'tonne',{'hours':4000})['capacity']['value']==4000
+
+
+def test_location_supplier_discovery_retains_zones_and_user_candidates(monkeypatch):
+    import location_screen as loc
+    calls=[]
+    def search(queries,timeout=24):
+        calls.extend(queries)
+        return [dict(title='Sohar Free Zone',url='https://example.invalid',text='Unverified source'),
+                dict(title='Sohar Free Zone',url='https://oq.com/test-fixture',
+                     text='Sohar Free Zone polymer production and supplier availability.'),
+                dict(title='Example Industrial City',url='https://madayn.om/test-fixture',
+                     text='Example Industrial City electricity and water supply.')], []
+    monkeypatch.setattr(loc,'search',search)
+    monkeypatch.setattr(loc,'fresh_profile',lambda *args:[])
+    result=loc.assess('Packaging project',1000,'tonne',[],product='Packaging',feedstock=['polymer'],
+                      requested=['Example Industrial City','Unverified Industrial Park'])
+    sites={s['name']:s for s in result['sites']}
+    assert {'Sohar Free Zone','Salalah Free Zone','Special Economic Zone at Duqm','Example Industrial City','Unverified Industrial Park'}<=set(sites)
+    assert sites['Sohar Free Zone']['criteria']['Feedstock']['status']=='indicative'
+    assert sites['Example Industrial City']['criteria']['Energy']['score'] is not None
+    assert sites['Unverified Industrial Park']['criteria']['Feedstock']['score'] is None
+    assert any('polymer' in q and 'supplier' in q for q in calls)
+    assert any('Example Industrial City' in q for q in calls)
+    assert 'polymer' in result['feedstock_basis']
+
+
+def test_capacity_search_recognizes_commercial_finished_product_rate():
+    from benchmarks import throughput
+    rows=[dict(id=1,title='Packaging film production line',url='https://example.invalid/fixture',
+               text='Packaging film rated output is 500 kg/hour.')]
+    result=throughput('Packaging film','tonne',rows,{'value':6000})
+    assert result['value']==3000
+    assert result['source_ids']==[1]
