@@ -284,7 +284,7 @@ def show(m):
 def reset_downstream():
  S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.6')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.7')
 st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
  st.header('Assessment progress')
@@ -1340,8 +1340,17 @@ elif S.step==5:
   def formatted(value,decimals=0):
    return 'Unreached' if value is None else f'{value:,.{decimals}f}'
   p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
+  source=S.get(draft_key+'_proposal') or {}
+  if source.get('value')!=price:source=price_basis if price==approved_economic.get('price') else {}
+  origin='Researched benchmark' if source.get('links') else 'Editable assumption'
+  if price:st.caption(f"Price input · {origin} · {source.get('basis','User scenario')}") 
+  if 'cost-based' in str(source.get('label','')).lower():
+   st.warning('Cost-based trial only. The margin above MSP is assumed. A positive modeled return does not establish market feasibility.')
+  st.caption('Calculated outputs · MSP solves for zero project NPV. Revenue uses the entered price. LCOP is independent of selling price. Land purchase is excluded from straight-line depreciation. Classify depreciable site works under construction.')
   message=f"Project NPV is OMR {p:,.0f}. Current selling-price scenario is OMR {price:,.2f}/{S.unit}, and the zero-NPV price is OMR {msp:,.2f}/{S.unit}."
   if price==0:st.info('FEASIBILITY NOT YET DETERMINED · Market price pending. NPV at zero revenue is not a commercial feasibility verdict. Use the MSP to screen market alternatives.')
+  elif abs(price-msp)<1e-7*max(1,msp) and abs(p)<.01:
+   st.warning('Break-even scenario · Price equals calculated MSP. Zero NPV and an IRR at MARR are expected for conventional flows. This does not validate a market price.')
   elif p<0:st.error('NOT FEASIBLE · Under current economic assumptions. '+message)
   else:st.success('FEASIBLE · Under current economic assumptions. '+message)
   for group in [
@@ -1406,10 +1415,8 @@ elif S.step==5:
    for key in ('scenarios','sensitivity','sensitivity_thresholds','risk_register','recommendations','alternatives','market_matrix','market_comparisons','selected_market'):S.done.pop(key,None)
    st.rerun()
   timeline=pd.DataFrame(cashflow_timeline(m,rows)).set_index('year')
-  st.subheader('Annual cash flow · OMR')
-  st.line_chart(timeline[['project_cash','equity_cash']].rename(columns={'project_cash':'Project','equity_cash':'Equity'}))
-  st.subheader('Cumulative cash flow · OMR')
-  st.line_chart(timeline[['cumulative','cumulative_equity']].rename(columns={'cumulative':'Project','cumulative_equity':'Equity'}))
+  from finance_view import flows
+  flows({'Current':timeline.reset_index()},'economic')
   with st.expander('Annual cash flow and financial indicators'):
    st.dataframe(pd.DataFrame(m.items(),columns=['Indicator','Value']),hide_index=True)
    st.dataframe(timeline)
@@ -1542,6 +1549,9 @@ elif S.step==7:
  if m:
   base=dict(S.a)
   st.caption(f'{S.project} · {S.site} · approved economic baseline')
+  from finance_view import dashboard, tornado
+  dashboard(base,S.project,S.unit)
+  st.subheader('One-at-a-time sensitivity and stress cases')
   shock=st.slider('Default input variation (%)',1,50,20)
   ranges={label:(-shock,shock) for label in DRIVERS}
   combined={'Pessimistic':{'Selling price':-shock,'Total capital scope':shock,'Cash OPEX':shock,'Utilization':-shock},
@@ -1570,11 +1580,8 @@ elif S.step==7:
   st.dataframe(pd.DataFrame(sc)[cols],hide_index=True)
   st.bar_chart(pd.DataFrame(sc).set_index('Scenario')[NPV])
   st.subheader('Tornado chart')
-  data=pd.DataFrame(sens).melt('Driver',var_name='Input change',value_name='NPV change (OMR)')
   order=[row['Driver'] for row in sens]
-  chart=alt.Chart(data).mark_bar().encode(x='NPV change (OMR):Q',y=alt.Y('Driver:N',sort=order),
-    yOffset='Input change:N',color='Input change:N',tooltip=['Driver','Input change','NPV change (OMR)'])
-  st.altair_chart(chart.interactive(),use_container_width=True)
+  tornado(sens,ranges)
   st.subheader('One-at-a-time sensitivity')
   driver=st.selectbox('Sensitivity driver',order)
   line=pd.DataFrame([row for row in curves if row['Driver']==driver])
