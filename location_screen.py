@@ -234,7 +234,7 @@ def location_proposals(approved):
 
 def official_source(url):
     host=(urlsplit(url).hostname or '').removeprefix('www.')
-    return host in {'opaz.gov.om','madayn.om','hydrom.om','fm.gov.om','apsr.om','mem.gov.om','soharportandfreezone.om'} or host.endswith('.gov.om')
+    return host in {'opaz.gov.om','madayn.om','hydrom.om','fm.gov.om','apsr.om','mem.gov.om','soharportandfreezone.om','oq.com'} or host.endswith('.gov.om')
 
 
 def profile_rows(name, profile):
@@ -269,7 +269,7 @@ def fresh_profile(name, url):
 def assess(project, capacity, unit, sources, product='', feedstock=(), requested=()):
     """Discover sites first, then score the information available for each site."""
     from location_catalog import SITES, OPAZ, MADAYN, HYDROM, CHECKED, ENV_PERMIT, MADAYN_SERVICES, DUQM_RENT, CLAY_DEPOSITS, CLAY_PROCESS
-    materials=[str(x).strip()[:100] for x in feedstock if isinstance(x,str) and x.strip()][:5]
+    materials=[str(x).strip()[:100] for x in (feedstock or ()) if isinstance(x,str) and x.strip()][:5]
     material_words=set().union(*(project_signals(x) for x in materials)) if materials else set()
     material_words-={'material','raw','water','air','additive','additives','chemical','chemicals','powder','grade','elemental'}
     words=project_signals(product or project)
@@ -294,6 +294,7 @@ def assess(project, capacity, unit, sources, product='', feedstock=(), requested
              f'Oman {material_query} producers suppliers industrial port free zone',
              f'Oman {material_query} industrial cluster refinery manufacturing site:opaz.gov.om',
              f'Oman {material_query} industries site:soharportandfreezone.om',
+             f'Oman {material_query} producer industrial site:oq.com',
              'Oman industrial city free zone official sites site:opaz.gov.om',
              f'{project} Oman hydrogen project Duqm Dhofar site:hydrom.om']
     requested_names=[canonical_location(x) for x in requested if single(x)][:5]
@@ -399,7 +400,7 @@ def assess(project, capacity, unit, sources, product='', feedstock=(), requested
             provider=next((r for r in rows if r.get('operator_criterion')==key),None)
             found=next((r for r in rows if not r.get('criterion') and not r.get('operator_criterion')
                         and not r.get('precedent') and r.get('kind')!='Published contextual evidence'
-                        and official_source(r['url']) and re.search(pattern,r['text'],re.I)
+                        and official_source(r['url']) and (re.search(pattern,r['text'],re.I) or (key=='Feedstock' and material_words and material_words & project_signals(r['text'])))
                         and (key!='Feedstock' or (green_ammonia and re.search(r'hydrogen.{0,100}(?:supply|electrolys)',r['text'],re.I))
                              or (fired_clay and re.search(r'(?:clay|shale).{0,100}(?:quarry|supplier|extract|mining|deposit)',r['text'],re.I))
                              or (material_words and material_words & project_signals(r['text']) and re.search(r'\b(?:supplier|supply|producer|production|recovery|manufactur\w*)\b',r['text'],re.I)))),None)
