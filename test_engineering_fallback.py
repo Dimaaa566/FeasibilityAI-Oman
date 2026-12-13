@@ -269,3 +269,52 @@ def test_waste_intensity_rejects_annual_mass_and_preserves_valid_cost():
     results=calculate_draft(draft_inputs(payload,list(targets),targets),{},50000,lambda x,k:x.get('value'))
     assert results['waste']['value']==1
     assert 50000*.9*results['waste']['value']==45000
+
+
+def test_partial_equipment_survives_refinement_retry(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    import cloud_ai
+    calls = []
+    def provider(prompt, json_mode):
+        calls.append(prompt)
+        if len(calls)==1:
+            return '{"parameters":{"equipment":{"method":"equipment_items","basis":"Purchase estimate","unit":"OMR","items":[{"name":"Motor","count":2,"unit_cost_omr":500,"basis":"Motor allowance"}]}}}'
+        raise cloud_ai.QuotaUnavailable('Quota exhausted')
+    monkeypatch.setattr(cloud_ai,'complete',provider)
+    app=AppTest.from_file('app.py',default_timeout=30)
+    for key,value in dict(step=4,project='Pilot process',site='Sohar',route='Rolling',capacity=1000,
+                          done={'investment_v588':{'capacity':{'value':1000}}}).items():
+        app.session_state[key]=value
+    app.run()
+    for _ in range(2):
+        next(b for b in app.button if b.label=='Refine cost assumptions with AI').click().run()
+        assert not app.exception
+    assert len(calls)==2 and 'equipment (OMR)' not in calls[1]
+    assert app.session_state['investment_draft']['recipes']['equipment']['items'][0]['count']==2
+
+
+def test_malformed_refinement_is_resumable(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    import cloud_ai
+    replies=iter(['{broken','{}'])
+    monkeypatch.setattr(cloud_ai,'complete',lambda *args,**kw: next(replies))
+    app=AppTest.from_file('app.py',default_timeout=30)
+    for key,value in dict(step=4,project='Steel rolling',site='Sohar',route='Rolling',capacity=1000,
+                          done={'investment_v588':{'capacity':{'value':1000}}}).items():
+        app.session_state[key]=value
+    app.run()
+    for label in ('Refine cost assumptions with AI','Retry AI cost refinement'):
+        next(b for b in app.button if b.label==label).click().run()
+        assert not app.exception
+    assert not app.session_state['investment_draft'].get('paused')
+
+
+def test_price_proposal_normalizes_units_and_flags_missing_evidence():
+    from evidence_costs import selling_proposal
+    row={'url':'https://wits.worldbank.org/trade/comtrade/en/country/OMN/year/2024/tradeflow/Exports/partner/ALL/product/481910',
+         'text':'Oman exports of Cartons, boxes and cases, of corrugated paper o was $7,934.52K and quantity 8,550,640Kg.'}
+    for unit,expected in [('tonne',356.79),('kg',.35679)]:
+        p=selling_proposal('Corrugated cartons','',unit,[row],['481910'],{},100)
+        assert abs(p['value']/expected-1)<.0001 and p['low']<p['value']<p['high']
+    p=selling_proposal('Steel','304','tonne',[row],[],{},100)
+    assert 'cost-based' in p['label'] and not p['links']
