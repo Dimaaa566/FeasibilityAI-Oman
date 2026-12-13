@@ -47,7 +47,7 @@ def test_case_templates_edit_and_follow_regular_project_flow(monkeypatch):
     import location_screen
 
     calls=[]
-    def assess(project,capacity,unit,sources,product=''):
+    def assess(project,capacity,unit,sources,product='',feedstock=(),requested=()):
         calls.append((project,capacity,unit))
         return {'sites':[],'errors':['No evidence in test stub']}
     monkeypatch.setattr(location_screen,'assess',assess)
