@@ -1,6 +1,18 @@
 import math
 import numpy_financial as nf
 # All money in OMR; rates are fractions. Constant real annual operations.
+def recovery_year(flows, rate=0, terminal=0):
+ """Interpolate recurring cash only. Terminal proceeds arrive at year end."""
+ total=flows[0]
+ if total>=0:return None
+ for year,cash in enumerate(flows[1:],1):
+  factor=(1+rate)**year
+  recurring=(cash-(terminal if year==len(flows)-1 else 0))/factor
+  if total+recurring>=0:return year-1-total/recurring
+  total+=cash/factor
+  if total>=0:return float(year)
+ return None
+
 def calculate(a):
  if any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<0 for v in a.values()):
   raise ValueError('Inputs must be finite nonnegative numbers')
@@ -16,23 +28,21 @@ def calculate(a):
  direct=sum(a[k] for k in ('equipment','installation','construction','infrastructure'))+a.get('engineering',0)+a.get('land_capital',0)
  duty=a['equipment']*a['import_share']*a['customs']; contingency=(direct+duty)*a['contingency']; vat=(direct+duty+contingency)*a['vat']*(1-a['vat_recovery']); fixed_cap=direct+duty+contingency+vat; tci=fixed_cap+a['working_capital'];
  if tci<=0: raise ValueError('Positive investment required')
- variable_unit=sum(a[k] for k in ('raw','logistics','other'))+a.get('waste',0)+a['energy']*a['tariff']+a['water']*a['water_price']+a['gas']*a['gas_price']; variable=q*variable_unit; fixed=a['labor']+a['maintenance']+a['land']+a['overhead']; revenue=q*(a['price']+a['byproduct']); dep=fixed_cap/life; debt=tci*a['debt_share']; term=int(a['loan_years']); payment=float(-nf.pmt(a['interest'],term,debt)) if debt else 0; balance=debt
+ variable_unit=sum(a[k] for k in ('raw','logistics','other'))+a.get('waste',0)+a['energy']*a['tariff']+a['water']*a['water_price']+a['gas']*a['gas_price']; variable=q*variable_unit; fixed=a['labor']+a['maintenance']+a['land']+a['overhead']; revenue=q*(a['price']+a['byproduct']); dep=(fixed_cap-a.get('land_capital',0))/life; debt=tci*a['debt_share']; term=int(a['loan_years']); payment=float(-nf.pmt(a['interest'],term,debt)) if debt else 0; balance=debt
  project=[-tci]; equity=[-(tci-debt)]; rows=[]; profits=[]
  for y in range(1,n+1):
   dep_year=dep if y<=life else 0.0
-  interest=balance*a['interest'] if y<=term else 0; principal=min(balance,max(0,payment-interest)) if y<=term else 0; balance-=principal; ebit=revenue-variable-fixed-dep_year; rate=0 if y<=a['tax_holiday'] else a['tax']; tax=max(0,ebit)*rate; equity_tax=max(0,ebit-interest)*rate; profit=ebit-interest-equity_tax; profits.append(profit); recovery=(a['working_capital']+a.get('terminal_net_salvage',0)) if y==n else 0; p=ebit-tax+dep_year+recovery; e=profit+dep_year-principal+recovery; project.append(p);equity.append(e);rows.append(dict(year=y,revenue=revenue,variable=variable,fixed=fixed,depreciation=dep_year,interest=interest,principal=principal,tax=equity_tax,project_tax=tax,gross_operating_surplus=revenue-variable-fixed,operating_profit=ebit,working_capital_recovery=recovery,net_profit=profit,project_cash=p,equity_cash=e,cumulative=sum(project)))
+  interest=balance*a['interest'] if y<=term else 0; principal=min(balance,max(0,payment-interest)) if y<=term else 0; balance-=principal; ebit=revenue-variable-fixed-dep_year; rate=0 if y<=a['tax_holiday'] else a['tax']; tax=max(0,ebit)*rate; equity_tax=max(0,ebit-interest)*rate; profit=ebit-interest-equity_tax; profits.append(profit); recovery=(a['working_capital']+a.get('terminal_net_salvage',0)) if y==n else 0; p=ebit-tax+dep_year+recovery; e=profit+dep_year-principal+recovery; project.append(p);equity.append(e);rows.append(dict(year=y,revenue=revenue,variable=variable,fixed=fixed,depreciation=dep_year,interest=interest,principal=principal,tax=equity_tax,project_tax=tax,gross_operating_surplus=revenue-variable-fixed,operating_profit=ebit,working_capital_recovery=a['working_capital'] if y==n else 0,net_salvage=a.get('terminal_net_salvage',0) if y==n else 0,net_profit=profit,project_cash=p,equity_cash=e,cumulative=sum(project)))
  def payback(flows,rate):
-  total=flows[0]
-  for y,f in enumerate(flows[1:],1):
-   f=f/(1+rate)**y
-   if total<0<=total+f:return y-1-total/f
-   total+=f
-  return None
+  return recovery_year(flows,rate,recovery)
  def npv_price(price):
   operating=q*(price+a['byproduct'])-variable-fixed
   return float(nf.npv(d,[-tci]+[operating-max(0,operating-rows[y-1]['depreciation'])*(0 if y<=a['tax_holiday'] else a['tax'])+((a['working_capital']+a.get('terminal_net_salvage',0)) if y==n else 0) for y in range(1,n+1)]))
  lo=0;hi=max(1,a['price'],(variable+fixed+tci)/q)
- while npv_price(hi)<0:hi*=2
+ for _ in range(100):
+  if npv_price(hi)>=0:break
+  hi*=2
+ else:raise ValueError('No finite break-even price found. Check tax rate and depreciation.')
  for _ in range(70):
   mid=(lo+hi)/2
   if npv_price(mid)<0:lo=mid
