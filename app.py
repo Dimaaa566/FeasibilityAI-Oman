@@ -633,9 +633,9 @@ if S.step==0:
               'starting_template':S.get('active_definition_template'),
               'preferred_location':preferred.strip(),'budget':budget,'approved_inputs':approved}
   if S.get('definition_identified_name')==project.strip():
-   definition.update(feedstock=S.get('definition_feedstock',[]),routes=S.get('definition_routes',[]))
+   definition.update(feedstock=S.get('definition_feedstock',[]),routes=S.get('definition_routes',[]),overview=S.get('definition_overview',''))
   elif prior.get('name')==project.strip():
-   definition.update({k:prior[k] for k in ('feedstock','routes') if k in prior})
+   definition.update({k:prior[k] for k in ('feedstock','routes','overview','specification') if k in prior})
   if upload:
    definition['document']=upload
    if 'technology' in imported:definition['routes']=[imported['technology']['value']]
