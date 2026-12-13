@@ -370,3 +370,31 @@ def test_capacity_search_recognizes_commercial_finished_product_rate():
     result=throughput('Packaging film','tonne',rows,{'value':6000})
     assert result['value']==3000
     assert result['source_ids']==[1]
+
+
+def test_unfamiliar_engineering_concepts_generate_reviewable_package(monkeypatch):
+    import engineering_research as er
+    from process_design import design_package
+    ctx=dict(project='Synthetic precision ceramic component',product='Precision ceramic component',
+             feed=['ceramic powder'],routes=[],market={},specification='',sector='Manufacturing',
+             site='Test site',capacity=12000.,hours=6000.,unit='tonne',utilization=.8)
+    monkeypatch.setattr(er,'seed',lambda ctx:{})
+    monkeypatch.setattr(er,'query',lambda *args:([],[]))
+    def option(name,equipment):
+        return dict(name=name,equipment=equipment,resources='Raw materials and electricity',
+                    quality='Inspect dimensions',impact='Collect dust',scale='continuous',classes='2222222')
+    payload={'stages':[dict(stage='Forming',purpose='Shape the component',
+                           technologies=[option('Die pressing','Hydraulic press'),option('Extrusion forming','Screw extruder')]),
+                       dict(stage='Finishing',purpose='Meet dimensional specification',
+                            technologies=[option('Precision grinding','Surface grinder')])]}
+    study=er.discover(ctx,lambda *args:payload,lambda *args:[])
+    assert len(study['stages'])==2
+    assert len(study['stages']['Forming'])==2
+    assert 'unverified' in study['mode']
+    assert all(not o['sources'] and 'unverified' in study['mode'] for opts in study['stages'].values() for o in opts)
+    selected={stage:opts[0] for stage,opts in study['stages'].items()}
+    route=design_package(ctx,selected,{},'Synthetic preliminary fixture')
+    assert len(route['equipment_schedule'])==2
+    assert 'digraph' in route['bfd']
+    assert er.paths(study['stages'],ctx)
+    assert er.suggest(ctx,study,lambda *args:None)[0]
