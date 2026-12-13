@@ -168,7 +168,7 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
                 'Use 1 low, 2 medium or 3 high. Preserve established duty labels when relevant. No source claims or invented prices.')
         try:
             short_rows=[{**r,'text':r['text'][:320]} for r in rows[:6]]
-            proposed=candidates(ask(prompt+' If passages are insufficient, propose a preliminary project-specific engineering sequence using general engineering knowledge, with no citations or numerical claims.',short_rows),ctx,preliminary=not bool(initial))
+            proposed=candidates(ask(prompt+' If passages are insufficient, propose a preliminary project-specific engineering sequence using general engineering knowledge as hypothetical screening assumptions, with no citations or numerical claims.',short_rows),ctx,preliminary=not bool(initial))
             log.warning('engineering discovery accepted stages=%d',len(proposed))
             if proposed:mode='AI stage review · screening estimates retained where evidence is limited'
         except (ValueError,TypeError,RuntimeError) as exc:
@@ -189,7 +189,7 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
             proposed=candidates(ask('Propose an ordered preliminary process for '+json.dumps(ctx,ensure_ascii=False)+
                 '. Return JSON stages:[{stage,purpose,technologies:[{name,equipment,resources,quality,impact,scale,classes}]}]. '
                 'Use actual unit operations and equipment, short qualitative descriptions, seven class digits 1 to 3, no numerical claims. '
-                'Include required formulation and finishing operations only. Treat all suggestions as unverified.',[]),ctx,preliminary=True)
+                'Include required formulation and finishing operations only. Treat all suggestions as unverified hypothetical screening assumptions.',[]),ctx,preliminary=True)
             duties=proposed
         except (ValueError,TypeError,RuntimeError) as exc:
             log.warning('compact discovery failed cause=%s',failure(exc))
