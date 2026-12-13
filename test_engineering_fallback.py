@@ -398,3 +398,30 @@ def test_unfamiliar_engineering_concepts_generate_reviewable_package(monkeypatch
     assert 'digraph' in route['bfd']
     assert er.paths(study['stages'],ctx)
     assert er.suggest(ctx,study,lambda *args:None)[0]
+
+
+def test_nested_unfamiliar_schema_recovers_and_builds_package(monkeypatch):
+    import engineering_research as er
+    from process_design import design_context, design_package
+    definition=dict(name='Specialty granule plant',product='Specialty granules',sector='Manufacturing',
+                    feedstock=['Mineral powder'],routes=['Granulation'],overview='Granular product for industrial use',
+                    specification='Controlled particle size',unit='tonne',
+                    approved_inputs={k:dict(value=v) for k,v in dict(capacity=15000,hours=6000,utilization=.85).items()})
+    ctx=design_context(definition,{},'Test site')
+    assert 'Controlled particle size' in ctx['specification'] and definition['overview'] in ctx['specification']
+    assert ctx['feed']==definition['feedstock'] and ctx['routes']==definition['routes']
+    monkeypatch.setattr(er,'seed',lambda ctx:{})
+    monkeypatch.setattr(er,'query',lambda *args:([],[]))
+    payload={'data':{'process_sequence':[{'stage_name':'Granulation','objective':'Form granules',
+               'alternatives':[{'technology':'Wet granulation','machinery':['High shear mixer','Granulator'],
+                                'utilities':['Water','Electricity'],'ratings':[2,2,2,2,2,2,2]},
+                               {'technology':'Roll compaction','equipment':'Roll press'}]},
+              {'stage_name':'Screening','options':[{'technology_name':'Vibratory screening','equipment_name':'Vibrating sieve'}]}]}}
+    study=er.discover(ctx,lambda *args:payload,lambda *args:[])
+    assert len(study['stages'])==2 and len(study['stages']['Granulation'])==2
+    assert all(not o['sources'] for opts in study['stages'].values() for o in opts)
+    selected={stage:opts[0] for stage,opts in study['stages'].items()}
+    package=design_package(ctx,selected,{},'Synthetic fixture')
+    assert len(package['equipment_schedule'])==2 and 'digraph' in package['bfd']
+    assert er.paths(study['stages'],ctx)
+    assert er.suggest(ctx,study,lambda *args:None)[0]
