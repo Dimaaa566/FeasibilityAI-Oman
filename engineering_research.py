@@ -87,7 +87,7 @@ def candidates(payload,ctx,preliminary=False):
                 continue
             if re.search(r'\b(?:resin|lubricant|plasticizer|filler|pigment|ingredient|stabilizer|catalyst|salt|solution|powder)$',name,re.I):
                 continue
-            if re.search(r'\b(?:dosing|coating|additive|blending|packaging|filling)\b',stage+' '+name,re.I) and not re.search(
+            if not preliminary and re.search(r'\b(?:dosing|coating|additive|blending|packaging|filling)\b',stage+' '+name,re.I) and not re.search(
                 r'coat|additive|blend|dosage|packag|bagged|bottl',ctx['specification']+' '+ctx['project']+' '+ctx['product']+' '+str(ctx['market'])+' '+str(ctx['feed'])+' '+str(ctx['routes']),re.I):
                 continue
             if any(re.search(r'\d',s) for s in (quality,impact,resource,scale)):
@@ -168,7 +168,7 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
                 'Use 1 low, 2 medium or 3 high. Preserve established duty labels when relevant. No source claims or invented prices.')
         try:
             short_rows=[{**r,'text':r['text'][:320]} for r in rows[:6]]
-            proposed=candidates(ask(prompt+' If passages are insufficient, propose a preliminary project-specific engineering sequence using general engineering knowledge, with no citations or numerical claims.',short_rows),ctx,preliminary=True)
+            proposed=candidates(ask(prompt+' If passages are insufficient, propose a preliminary project-specific engineering sequence using general engineering knowledge, with no citations or numerical claims.',short_rows),ctx,preliminary=not bool(initial))
             log.warning('engineering discovery accepted stages=%d',len(proposed))
             if proposed:mode='AI stage review · screening estimates retained where evidence is limited'
         except (ValueError,TypeError,RuntimeError) as exc:
@@ -183,6 +183,16 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
     duties={**initial,**proposed}
     if initial and not proposed:
         mode='Engineering screening · operation alternatives checked against retrieved passages'
+    if not duties:
+        # Compact retry for schema rejection, not a fabricated generic process.
+        try:
+            proposed=candidates(ask('Propose an ordered preliminary process for '+json.dumps(ctx,ensure_ascii=False)+
+                '. Return JSON stages:[{stage,purpose,technologies:[{name,equipment,resources,quality,impact,scale,classes}]}]. '
+                'Use actual unit operations and equipment, short qualitative descriptions, seven class digits 1 to 3, no numerical claims. '
+                'Include required formulation and finishing operations only. Treat all suggestions as unverified.',[]),ctx,preliminary=True)
+            duties=proposed
+        except (ValueError,TypeError,RuntimeError) as exc:
+            log.warning('compact discovery failed cause=%s',failure(exc))
     if not duties:
         log.warning('engineering discovery blocked cause=no_usable_stage_schema evidence=%d',len(rows))
         return dict(stages={},mode=mode,sources=rows[:6])
