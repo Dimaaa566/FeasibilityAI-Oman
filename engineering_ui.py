@@ -104,12 +104,12 @@ def render(state,ask,register,go):
             if st.form_submit_button('Apply specification'):
                 state['grade_'+base]=spec=new.strip()
     ctx=design_context(definition,market,state.site,spec)
-    key='eng73_'+signature([ctx,state.get('manual',False)])
+    key='eng74_'+signature([ctx,state.get('manual',False)])
     st.caption(f"{ctx['product']} · {ctx['capacity']:,.2f} {ctx['unit']}/year · {ctx['capacity']/ctx['hours']:,.3f} {ctx['unit']}/h at nameplate")
     if key not in state:
         with st.spinner('Reviewing production routes and equipment for each duty…'):
-            urls=definition['approved_inputs']['capacity'].get('links',[])
-            sources=[r for r in state.sources if r['url'] in urls]
+            urls={url for item in definition['approved_inputs'].values() for url in item.get('links',[])}
+            sources=[r for r in state.sources if r['url'] in urls or r.get('topic') in ('identity','project','definition','capacity')]
             state[key]=discover(ctx,ask,register,state.get('manual',False),sources)
     study=state[key]
     stages=study['stages']
