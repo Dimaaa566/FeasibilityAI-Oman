@@ -102,11 +102,15 @@ def standard_stages(profile):
     return stages
 
 
+def inherited_specification(definition):
+    return definition.get('specification') or definition.get('overview') or definition.get('product','')
+
+
 def design_context(definition,market,site,specification=''):
     values=definition['approved_inputs']
     return dict(project=definition['name'],product=definition['product'],sector=definition.get('sector',''),
                 feed=definition.get('feedstock',[]),routes=definition.get('routes',[]),site=site,
-                market=market,specification=specification or definition.get('specification',''),
+                market=market,specification=specification or inherited_specification(definition),
                 capacity=values['capacity']['value'],hours=values['hours']['value'],
                 utilization=values['utilization']['value'],unit=definition['unit'])
 
