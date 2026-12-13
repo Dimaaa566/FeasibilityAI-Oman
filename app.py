@@ -284,7 +284,7 @@ def show(m):
 def reset_downstream():
  S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.5')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.6')
 st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
  st.header('Assessment progress')
@@ -803,7 +803,14 @@ elif S.step==3:
 elif S.step==4:
  from investment_preview import comparable_hs_codes
  from research import trade_report_excerpts
- hs_codes=comparable_hs_codes(S.get('project_definition',{}).get('product') or S.project)
+ product=S.get('project_definition',{}).get('product') or S.project
+ specification=S.done.get('engineering',{}).get('selected_route',{}).get('context',{}).get('specification') or ''
+ hs_codes=comparable_hs_codes(product)
+ if re.search(r'corrugated',product,re.I) and re.search(r'carton|box',product,re.I):hs_codes=['481910']
+ if re.search(r'\bcalcium carbonate\b',product,re.I) and not re.search(r'ground|marble|limestone',product+' '+S.project,re.I):
+  hs_codes=['283650']
+ if re.search(r'polyethylene',product,re.I) and re.search(r'film',product,re.I) and not re.search(r'laminat|reinforced|cellular',product+' '+specification,re.I):
+  hs_codes=['392010']
  def investment():
 
   out={'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}}
@@ -833,7 +840,7 @@ elif S.step==4:
   topics=[
    'equipment installed capital investment breakdown construction installation engineering working capital',
    f'{S.site} operating costs electricity tariff feedstock labor water natural gas transport',
-   'selling price ex works wholesale price per tonne producer trade statistics',
+   f'{product} {specification} Oman selling price ex works wholesale price per {S.unit} producer trade statistics',
    'plant capacity utilization operating hours project lifetime loan interest financing discount rate published feasibility study',
   ]
   benchmarks=[]
@@ -853,10 +860,12 @@ elif S.step==4:
             'raw','tariff','water_price','gas_price','labor','maintenance','logistics','overhead','price','customs','interest']
    try:
     out.update(extract([k for k in targets if k not in out],ranked,benchmark_sink=benchmarks,trace=extraction_trace))
-   except RuntimeError as exc:
+   except (RuntimeError,ValueError) as exc:
     extraction_trace['research']={'extraction':str(exc)}
   return {**out,'_benchmarks':benchmarks,'_extraction_trace':extraction_trace}
  proposed=dict(run_once('investment_v588',investment) or {'capacity':{'value':S.capacity,'status':'User approved','basis':'Approved nameplate capacity','links':S.get('capacity_links',[])}})
+ S['price_observation']=proposed.get('price',{})
+ S['price_codes']=hs_codes
  researched_benchmarks=proposed.pop('_benchmarks',[])
  extraction_trace=proposed.pop('_extraction_trace',{})
  benchmarks=investment_comparisons()+researched_benchmarks
@@ -944,7 +953,7 @@ elif S.step==4:
    payload=ask_screening(prompt,excerpts)
    state['recipes'].update(draft_inputs(payload,keys,expected))
    state['calculations'].update({k:v for k,v in fixed_recipes(payload.get('operands'),{}).items() if k in keys})
-  except RuntimeError as exc:
+  except (RuntimeError,ValueError) as exc:
    state['paused']=str(exc)
   return state
 
@@ -1293,6 +1302,19 @@ elif S.step==5:
   reviewed['discount']=st.number_input('MARR · %',min_value=0.,max_value=100.,value=float(seed['discount']*100),key=f'{draft_key}_{revision}_marr')/100
   st.caption(S.basis.get('discount',{}).get('basis','Inherited screening assumption; confirm investor hurdle rate.'))
 
+  from evidence_costs import selling_proposal
+  product=S.get('project_definition',{}).get('product') or S.project
+  specification=engineering_basis.get('context',{}).get('specification') or ''
+  current_metrics,_=metrics(reviewed)
+  proposal=selling_proposal(product,specification,S.unit,S.sources,S.get('price_codes',[]),
+       S.get('price_observation',{}),current_metrics['MSP, NPV=0 (OMR/unit)']) if current_metrics else None
+  if proposal:
+   st.write(f"Recommended scenario · {proposal['value']:,.2f} OMR/{S.unit} · {proposal['label']}")
+   st.caption(f"Range {proposal['low']:,.2f}–{proposal['high']:,.2f} OMR/{S.unit}. {proposal['range_basis']} {proposal['basis']}")
+   for url in dict.fromkeys(proposal['links']+proposal.get('range_links',[])):st.markdown(f'[Price reference]({url})')
+   if st.button('Use recommended price'):
+    S[f'{draft_key}_{revision}_price']=proposal['value']
+    S[draft_key+'_proposal']=proposal
   reviewed['price']=st.number_input('Market selling price scenario · OMR/'+S.unit,min_value=0.,value=float(seed['price']),key=f'{draft_key}_{revision}_price')
   with st.expander('Edit all independent financial and operating inputs',expanded=False):
    for key,value in seed.items():
@@ -1378,6 +1400,9 @@ elif S.step==5:
    S.setdefault('economic_original_baseline',dict(approved_economic))
    S.a=dict(reviewed)
    S.basis={**S.basis,**{k:{'value':v,'status':'User scenario assumption','basis':'Approved live economic edit; not independently sourced.','links':[]} for k,v in reviewed.items() if v!=approved_economic.get(k)}}
+   adopted=S.get(draft_key+'_proposal')
+   if adopted and reviewed['price']==adopted['value']:
+    S.basis['price']=adopted
    for key in ('scenarios','sensitivity','sensitivity_thresholds','risk_register','recommendations','alternatives','market_matrix','market_comparisons','selected_market'):S.done.pop(key,None)
    st.rerun()
   timeline=pd.DataFrame(cashflow_timeline(m,rows)).set_index('year')
