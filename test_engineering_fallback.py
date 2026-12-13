@@ -318,3 +318,22 @@ def test_price_proposal_normalizes_units_and_flags_missing_evidence():
         assert abs(p['value']/expected-1)<.0001 and p['low']<p['value']<p['high']
     p=selling_proposal('Steel','304','tonne',[row],[],{},100)
     assert 'cost-based' in p['label'] and not p['links']
+
+
+def test_conceptual_design_basis_generic_units_and_preservation():
+    from benchmarks import conceptual_design_basis
+    result=conceptual_design_basis({},'tonne')
+    assert result['capacity']['value']==2000
+    assert result['hours']['value']==2000
+    assert result['utilization']['value']==.85
+    assert result['years']['value']==15
+    assert all(not item['links'] for item in result.values())
+    assert conceptual_design_basis({},'kg')['capacity']['value']==2000000
+    assert conceptual_design_basis({},'piece')['capacity']['value']==200000
+    assert 'capacity' not in conceptual_design_basis({},'unknown dimension')
+    existing={'capacity':{'value':12000,'status':'Published comparator','links':['https://example.com']},
+              'hours':{'value':6000}}
+    updated=conceptual_design_basis(existing,'tonne')
+    assert updated['capacity']==existing['capacity']
+    assert updated['hours']==existing['hours']
+    assert conceptual_design_basis({},'tonne',{'hours':4000})['capacity']['value']==4000
