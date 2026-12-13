@@ -231,6 +231,9 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
     for stage in order:
         refs=evidence[stage]+rows
         choices=[]
+        # Prefer matched technologies for each duty. Preliminary alternatives are
+        # retained only when the entire duty lacks a matched candidate.
+        has_matched=any(supported(o['name'],refs) for o in proposed.get(stage,[]))
         for item in initial.get(stage,[])+proposed.get(stage,[]):
             option=dict(item)
             key=token(option['name'])
