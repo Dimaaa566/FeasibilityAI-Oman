@@ -240,7 +240,7 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
             option['observations']=observations(option['name'],refs,ctx['unit'])
             if item in proposed.get(stage,[]):
                 if not proof:
-                    if initial:continue
+                    if initial or any(supported(candidate['name'],refs) for candidate in proposed.get(stage,[])):continue
                     option['warning']='Preliminary AI engineering assumption — no matching source; confirm duty and equipment with supplier.'
                 else:
                     mode='AI process discovery with live source matching'
