@@ -240,7 +240,7 @@ def run_once(key,fn):
   return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
   try:
-   S.done[key]=cached('stage',['quota-batch-1',key,S.done.get('engineering',{}).get('selected_route') if key=='investment_v588' else None,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
+   S.done[key]=build() if S.get('project_definition',{}).get('document') and key=='investment_v588' else cached('stage',['quota-batch-1',key,S.done.get('engineering',{}).get('selected_route') if key=='investment_v588' else None,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
   except Exception as e:
    S[key+'_error']=str(e)
@@ -284,7 +284,7 @@ def show(m):
 def reset_downstream():
  S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
-st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.7')
+st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.8')
 st.progress((S.step+1)/len(steps));st.caption(f'Step {S.step+1} of {len(steps)}')
 with st.sidebar:
  st.header('Assessment progress')
@@ -320,6 +320,11 @@ if S.step==0:
   S['active_definition_template']=name
 
  def change_start():
+  if S.get('document_review') or S.get('doc_token') or S.get('definition_start')=='Upload a Project File':
+   for k in list(S.keys()):
+    if (k.startswith('definition_') and k!='definition_start') or k in ('active_definition_template','document_review','doc_token','doc_rows','doc_fields','doc_research'):
+     S.pop(k,None)
+   S.update(definition_name='',definition_sector='',definition_product='',definition_unit='tonne',definition_preferred='',definition_capacity=None,definition_hours=None,definition_utilization=None,definition_years=None)
   if S.get('definition_start')=='Start a New Project' and S.get('active_definition_template'):
    S.update(definition_sector='',definition_name='',definition_product='',definition_unit='tonne',
             definition_preferred='',definition_budget=None,definition_capacity=None,
@@ -329,13 +334,13 @@ if S.step==0:
    S.pop('definition_recommendations',None)
 
  template=prior.get('starting_template')
- S.setdefault('definition_start','Select a Case Study' if template in templates else 'Start a New Project')
+ S.setdefault('definition_start','Upload a Project File' if S.get('document_review') else 'Select a Case Study' if template in templates else 'Start a New Project')
  if template in templates:
   S.setdefault('definition_case',template)
   S.setdefault('active_definition_template',template)
- options=st.expander('Case studies and assessment settings',expanded=S['definition_start']=='Select a Case Study')
- options.radio('How would you like to start?',('Start a New Project','Select a Case Study'),
-          key='definition_start',on_change=change_start)
+ st.radio('How would you like to start?',('Select a Case Study','Start a New Project','Upload a Project File'),
+          key='definition_start',on_change=change_start,horizontal=True)
+ options=st.expander('Case studies and assessment settings')
  if S['definition_start']=='Select a Case Study':
   selected_template=st.selectbox('Case study',tuple(templates),index=None,
                                  placeholder='Choose an industrial case',key='definition_case',on_change=use_template)
@@ -343,12 +348,19 @@ if S.step==0:
   if selected_template is None:
    st.stop()
  mode=options.selectbox('Assessment type',['Automatic with manual overrides','Manual (research off)'],index=int(bool(S.get('manual'))),format_func=lambda x:'AI-recommended design basis' if x=='Automatic with manual overrides' else 'User-defined design basis')
+ upload={}
+ if S.definition_start=='Upload a Project File':
+  from upload_ui import review
+  upload=review(S,mode=='Manual (research off)',complete)
+  st.success('Document inputs staged. Confirm project definition below.')
+ imported=upload.get('fields',{})
  for key,value in {'sector':prior.get('sector',''),'name':S.project,'product':prior.get('product',''),
                    'unit':S.unit,'preferred':prior.get('preferred_location',''),'budget':prior.get('budget')}.items():
-  S.setdefault('definition_'+key,value)
+  S.setdefault('definition_'+key,value if not upload else imported.get(key,{}).get('value',value))
  project=st.text_input('Project name',key='definition_name')
  research_requested=st.button('Research project with AI',disabled=not project.strip() or mode=='Manual (research off)')
- if S.get('definition_identified_name',project.strip())!=project.strip() and not S.get('active_definition_template'):
+ if upload and S.pop('doc_research',False):research_requested=True
+ if not upload and S.get('definition_identified_name',project.strip())!=project.strip() and not S.get('active_definition_template'):
   for field in ('sector','product','capacity','hours','years','utilization'):
    S['definition_'+field]='' if field in ('sector','product') else None
   for field in ('identified_name','research_batch','recommendations','ai_applied'):
@@ -404,7 +416,8 @@ if S.step==0:
     S['definition_research_batch']=(project.strip(),groups,project_rows,result)
     if not project_rows:
      st.warning('No public excerpts were retrieved. Numerical project evidence is unavailable.')
-    for k in ('sector','product','unit'):S['definition_'+k]=result[k].strip()
+    for k in ('sector','product','unit'):
+     if not upload or not S.get('definition_'+k):S['definition_'+k]=result[k].strip()
     S['definition_provisional']=bool(result.get('provisional'))
     S['definition_classification']=result.get('classification')
     S['definition_routes']=result.get('routes',[])
@@ -425,7 +438,7 @@ if S.step==0:
   st.write(S['definition_overview'])
   if S.get('definition_provisional'):
    st.warning('Provisional identification. Check the inferred product, process and production unit before approval.')
- with st.expander('Industrial classification and editable product details',expanded=False):
+ with st.expander('Industrial classification and editable product details',expanded=bool(upload)):
   sector=st.text_input('Industrial sector',key='definition_sector',placeholder='For example, chemicals or packaging')
   product=st.text_input('Product type',key='definition_product',placeholder='For example, green ammonia')
   unit=st.text_input('Production unit',key='definition_unit',help='Use one consistent unit, such as tonne, kg or piece.')
@@ -521,7 +534,7 @@ if S.step==0:
   for key,item in suggested.items():
    S['definition_'+key]=int(item['value']) if key=='years' else float(item['value']*(100 if key=='utilization' else 1))
  inputs={}
- show_design=manual or bool(suggested) or bool(prior) or bool(S.get('active_definition_template'))
+ show_design=bool(upload) or manual or bool(suggested) or bool(prior) or bool(S.get('active_definition_template'))
  cards=st.container() if show_design else st.expander('Enter design values manually')
  columns=cards.columns(3)
  for index,key in enumerate(('capacity','hours','years')):
@@ -564,6 +577,12 @@ if S.step==0:
       shown=st.number_input('Annual operating time' if key=='hours' else label,min_value=0.,max_value=maximum*factor if maximum else None,value=None,format='%.6f',key=converted_key,on_change=save_conversion)
      inputs[key]=S[canonical_key]
  S.setdefault('definition_utilization',old_inputs.get('utilization',{}).get('value',.9)*100)
+ if upload:
+  if S.get('definition_utilization') is None:S.definition_utilization=90.
+  st.number_input('Review utilization (%)',min_value=.01,max_value=100.,key='definition_utilization')
+  if 'utilization' not in imported and 'utilization' not in suggested:st.caption('90% is a preliminary utilization assumption. Confirm or edit.')
+  if 'unit' in imported and unit.strip()!=imported['unit']['value']:
+   st.error('Change the production unit in the upload review to recheck linked quantities.');ready=False
  inputs['utilization']=S['definition_utilization'] or 90.
  if inputs['capacity']:
   st.caption(f"Nameplate capacity: {inputs['capacity']:,.2f}".rstrip('0').rstrip('.')+f" {unit}/year")
@@ -591,6 +610,8 @@ if S.step==0:
    approved[key]=({'value':value,'status':candidate['status'],'basis':candidate['basis'],'links':linked}
                   if value==candidate.get('value') and (linked or evidence(candidate)) else
                   {'value':value,'status':'User approved','basis':'User-entered project design basis.','links':[]})
+  for k in values:
+   if k in imported and values[k]==imported[k]['value']:approved[k]=imported[k]
   identity=(*signature[:4],mode)
   definition={'sector':sector.strip(),'name':project.strip(),'product':product.strip(),'unit':unit.strip(),
               'starting_template':S.get('active_definition_template'),
@@ -599,6 +620,10 @@ if S.step==0:
    definition.update(feedstock=S.get('definition_feedstock',[]),routes=S.get('definition_routes',[]))
   elif prior.get('name')==project.strip():
    definition.update({k:prior[k] for k in ('feedstock','routes') if k in prior})
+  if upload:
+   definition['document']=upload
+   if 'technology' in imported:definition['routes']=[imported['technology']['value']]
+   definition['specification']=' · '.join(k+' '+imported[k]['value'] for k in ('machines','resources') if k in imported)
   if definition!=prior or manual!=bool(S.get('manual')):
    saved=list(S.sources) if suggested or identity==S.get('identity') else []
    reset_downstream();S.sources=saved
@@ -609,6 +634,8 @@ if S.step==0:
   S.identity=identity
   S.project=project.strip();S.unit=unit.strip();S.capacity=values['capacity'];S.case=mode;S.manual=manual
   S.project_definition=definition
+  if upload:
+   for k in ('doc_token','doc_rows','doc_fields'):S.pop(k,None)
   S.capacity_links=approved['capacity']['links']
   go(1)
 elif S.step==1:
@@ -798,9 +825,16 @@ elif S.step==2:
        'alternative_risks_acknowledged':bool((alternate or unassessed) and alternative_ok)}
    S.site=site;S.location_supported=False;go(3)
 elif S.step==3:
+ doc=S.project_definition.get('document',{}).get('fields',{})
+ if doc:
+  with st.expander('Uploaded engineering inputs · verify with the proposed schedule',expanded=True):
+   for k in ('technology','machines','resources','energy','water','gas'):
+    if k in doc:st.text(doc[k]['basis'])
  from engineering_ui import render
  render(S,ask,register_evidence,go)
 elif S.step==4:
+ doc=S.get('project_definition',{}).get('document',{}).get('fields',{})
+ imported_costs={k:v for k,v in doc.items() if k in set(units)|{'depreciation_years'} and k not in ('capacity','hours','utilization','years')}
  from investment_preview import comparable_hs_codes
  from research import trade_report_excerpts
  product=S.get('project_definition',{}).get('product') or S.project
@@ -843,12 +877,13 @@ elif S.step==4:
    f'{product} {specification} Oman selling price ex works wholesale price per {S.unit} producer trade statistics',
    'plant capacity utilization operating hours project lifetime loan interest financing discount rate published feasibility study',
   ]
+  if 'price' in imported_costs:topics.pop(2)
   benchmarks=[]
   extraction_trace={}
   with st.spinner('Collecting investment evidence and validating cited values…'):
    project=S.project
    with ThreadPoolExecutor(max_workers=4) as pool:
-    trade=pool.submit(trade_report_excerpts,hs_codes) if hs_codes else None
+    trade=pool.submit(trade_report_excerpts,hs_codes) if hs_codes and 'price' not in imported_costs else None
     snapshots=list(pool.map(lambda q:collect(project,extra=q),topics))
    if trade:register_evidence(trade.result(),[])
    groups=[register_evidence(records,errors)[:6] for records,errors in snapshots]
@@ -859,7 +894,7 @@ elif S.step==4:
    targets=['equipment','installation','construction','engineering','infrastructure','land_capital','working_capital',
             'raw','tariff','water_price','gas_price','labor','maintenance','logistics','overhead','price','customs','interest']
    try:
-    out.update(extract([k for k in targets if k not in out],ranked,benchmark_sink=benchmarks,trace=extraction_trace))
+    out.update(extract([k for k in targets if k not in out and k not in imported_costs],ranked,benchmark_sink=benchmarks,trace=extraction_trace))
    except (RuntimeError,ValueError) as exc:
     extraction_trace['research']={'extraction':str(exc)}
   return {**out,'_benchmarks':benchmarks,'_extraction_trace':extraction_trace}
@@ -890,6 +925,10 @@ elif S.step==4:
  # A zero revenue placeholder is not a market price or a missing cost.
  if S.get('case') not in cases:
   proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only; select a researched market scenario in stage 6.','links':[]}
+ if imported_costs:
+  proposed.update(imported_costs)
+  st.subheader('Reviewed document inputs')
+  for k,row in imported_costs.items():st.text(row['basis'])
  active_units=legacy_units if S.get('case') in cases else units
  table=[{'Parameter':k,'Value':proposed.get(k,{}).get('value'),'Unit':u.replace('unit',S.unit),'Evidence':proposed.get(k,{}).get('status','Missing evidence')} for k,u in active_units.items()]
  with st.expander('Research observations by parameter'):
@@ -1060,7 +1099,8 @@ elif S.step==4:
    calculated=resolve_draft(draft,base)
    before_scenario={**base,**{key:value for key,value in calculated.items() if key in approved_keys}}
   proposed,auto_scenario=complete_cost_basis(before_scenario,overrides)
-  proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only.','links':[]}
+  if 'price' in imported_costs:proposed['price']=overrides.get('price',imported_costs['price'])
+  else:proposed['price']={'value':0.0,'status':'Market price pending','basis':'Zero sales revenue placeholder for MSP calculation only.','links':[]}
  else:invalid=[]
  if auto_scenario:
   st.warning('Review the preliminary engineering cost basis. Replace scenario rates and quantities with project-specific quotes when available.')
@@ -1072,6 +1112,19 @@ elif S.step==4:
  else:
   scenario_confirmed=True
 
+ if doc:
+  from upload_ui import align
+  totals={}
+  for k,scope in [('capex','total capital including working capital'),('opex','annual cash operating costs at approved output')]:
+   if k in doc:
+    st.text(doc[k]['basis'])
+    if st.checkbox(f"Use {doc[k]['value']:,.2f} OMR as {scope}",key='accept_'+S.project_definition['document']['token']+k):totals[k]=doc[k]
+  if totals:
+   st.caption('The remaining component estimates scale proportionally to reconcile these totals. Uploaded items and manual edits stay fixed. Unselected totals remain comparisons only.')
+   try:proposed=align(proposed,totals,set(imported_costs)|set(overrides))
+   except ValueError as exc:st.error(str(exc));scenario_confirmed=False
+  if imported_costs or totals:
+   scenario_confirmed=st.checkbox('Approve reviewed file inputs for this investment basis',key='doc_fin_'+S.project_definition['document']['token']+str(sorted(totals))) and scenario_confirmed
  applicability_errors=validate_not_applicable(proposed)
  for message in applicability_errors:st.error(message)
  missing=[k for k in active_units if k not in proposed]
@@ -1218,7 +1271,7 @@ elif S.step==4:
    except (ValueError,OverflowError) as exc:st.warning(str(exc))
  if st.button('Approve assumptions & continue',type='primary',disabled=bool(missing or invalid or applicability_errors or not scenario_confirmed)):
   try:
-   approved=cached('stage',['approved_investment',S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,proposed],lambda:proposed)
+   approved=proposed if doc else cached('stage',['approved_investment',S.project.strip().casefold(),S.unit,S.capacity,S.site,S.route,proposed],lambda:proposed)
    candidate={k:v['value'] for k,v in approved.items()};calculate(candidate);S.a=candidate;S.basis=approved
    S['manual_inputs']={k:v for k,v in approved.items() if str(v.get('status','')).startswith('User scenario')}
    for key in ('recommendations','alternatives','scenarios','sensitivity'):S.done.pop(key,None)
@@ -1342,7 +1395,7 @@ elif S.step==5:
   p=m['NPV, project (OMR)']; price=reviewed['price']; msp=m['MSP, NPV=0 (OMR/unit)']
   source=S.get(draft_key+'_proposal') or {}
   if source.get('value')!=price:source=price_basis if price==approved_economic.get('price') else {}
-  origin='Researched benchmark' if source.get('links') else 'Editable assumption'
+  origin='Uploaded or edited document input' if 'upload' in source.get('status','').lower() else 'Researched benchmark' if source.get('links') else 'Editable assumption'
   if price:st.caption(f"Price input · {origin} · {source.get('basis','User scenario')}") 
   if 'cost-based' in str(source.get('label','')).lower():
    st.warning('Cost-based trial only. The margin above MSP is assumed. A positive modeled return does not establish market feasibility.')
