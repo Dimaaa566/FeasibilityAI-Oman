@@ -57,7 +57,7 @@ def commercial(name,row):
     return ''
 
 
-def candidates(payload,ctx):
+def candidates(payload,ctx,preliminary=False):
     banned={token(x) for x in [ctx['product'],*ctx['feed']]}
     if not isinstance(payload,dict):
         return {}
@@ -74,7 +74,12 @@ def candidates(payload,ctx):
         for row in options[:4]:
             if not isinstance(row,dict):
                 continue
-            name,equipment,resource,quality,impact,scale=[clean(row.get(k)) for k in ('name','equipment','resources','quality','impact','scale')]
+            name,equipment=[clean(row.get(k)) for k in ('name','equipment')]
+            # Materials are legitimate resource descriptions, not technology names.
+            def description(key):
+                value=row.get(key)
+                return ' '.join(value.split())[:180] if isinstance(value,str) and value.strip() and not re.fullmatch(r'none|unknown|unspecified|tbd|n/a',value.strip(),re.I) else ''
+            resource,quality,impact,scale=[description(k) for k in ('resources','quality','impact','scale')]
             classes=str(row.get('classes',''))
             if not all([name,equipment,resource,quality,impact,scale]) or not re.fullmatch('[123]{7}',classes):
                 continue
@@ -83,7 +88,7 @@ def candidates(payload,ctx):
             if re.search(r'\b(?:resin|lubricant|plasticizer|filler|pigment|ingredient|stabilizer|catalyst|salt|solution|powder)$',name,re.I):
                 continue
             if re.search(r'\b(?:dosing|coating|additive|blending|packaging|filling)\b',stage+' '+name,re.I) and not re.search(
-                r'coat|additive|blend|dosage|packag|bagged|bottl',ctx['specification']+' '+ctx['project']+' '+str(ctx['market']),re.I):
+                r'coat|additive|blend|dosage|packag|bagged|bottl',ctx['specification']+' '+ctx['project']+' '+ctx['product']+' '+str(ctx['market'])+' '+str(ctx['feed'])+' '+str(ctx['routes']),re.I):
                 continue
             if any(re.search(r'\d',s) for s in (quality,impact,resource,scale)):
                 continue
@@ -140,14 +145,18 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
     subject=' '.join(dict.fromkeys([ctx['product'],*ctx['feed'][:2]])).strip()
     if not initial and ctx['project'].casefold()!=ctx['product'].casefold():
         subject+=' '+ctx['project'][:100]
-    records,errors=query(subject,'commercial production process flow equipment '+' '.join(ctx['routes'][:2]))
-    rows=list({r['id']:r for r in [*approved_sources,*register(records,errors)]}.values())
+    topics=['commercial production process flow equipment '+' '.join(ctx['routes'][:2]),'industrial manufacturing process unit operations machinery technical guide','product formulation process equipment supplier production line']
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        batches=list(pool.map(lambda topic:query(subject,topic),topics))
+    groups=[register(records,errors) for records,errors in batches]
+    rows=list({r['id']:r for r in [*approved_sources,*[r for batch in zip_longest(*groups) for r in batch if r]]}.values())
+    log.warning('engineering discovery evidence=%d search_errors=%d',len(rows),sum(len(errors) for _,errors in batches))
     if not rows and not initial:
         records,errors=query(ctx['product'],'industrial manufacturing unit operations equipment process flow')
         rows=register(records,errors)
     proposed={}
     mode='Engineering screening · no validated AI proposal'
-    if rows or initial:
+    if rows or initial or not manual:
         prompt=('Plan the necessary unit operations in material-flow order for this approved design: '+json.dumps(ctx,ensure_ascii=False)+
                 '. Consider these candidate duties: '+json.dumps(list(initial))+
                 '. Return stages:[{stage,purpose,technologies:[{name,equipment,resources,quality,impact,scale,classes}]}]. '
@@ -159,7 +168,8 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
                 'Use 1 low, 2 medium or 3 high. Preserve established duty labels when relevant. No source claims or invented prices.')
         try:
             short_rows=[{**r,'text':r['text'][:320]} for r in rows[:6]]
-            proposed=candidates(ask(prompt,short_rows),ctx) if rows else {}
+            proposed=candidates(ask(prompt+' If passages are insufficient, propose a preliminary project-specific engineering sequence using general engineering knowledge, with no citations or numerical claims.',short_rows),ctx,preliminary=True)
+            log.warning('engineering discovery accepted stages=%d',len(proposed))
             if proposed:mode='AI stage review · screening estimates retained where evidence is limited'
         except (ValueError,TypeError,RuntimeError) as exc:
             log.warning('discovery failed cause=%s',failure(exc))
@@ -174,6 +184,7 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
     if initial and not proposed:
         mode='Engineering screening · operation alternatives checked against retrieved passages'
     if not duties:
+        log.warning('engineering discovery blocked cause=no_usable_stage_schema evidence=%d',len(rows))
         return dict(stages={},mode=mode,sources=rows[:6])
     def lookup(pair):
         stage,opts=pair
@@ -219,8 +230,10 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
             option['observations']=observations(option['name'],refs,ctx['unit'])
             if item in proposed.get(stage,[]):
                 if not proof:
-                    continue
-                mode='AI process discovery with live source matching'
+                    if initial:continue
+                    option['warning']='Preliminary AI engineering assumption — no matching source; confirm duty and equipment with supplier.'
+                else:
+                    mode='AI process discovery with live source matching'
             if proof:
                 option['sources']=list(dict.fromkeys(option['sources']+[proof['url']]))
                 option['passage']=proof['id']
@@ -237,6 +250,8 @@ def discover(ctx,ask,register,manual=False,approved_sources=()):
     cited=[r for group in evidence.values() for r in group if r['id'] in matched]
     sources=list({r['id']:r for r in cited+relevant_rows+rows}.values())
     sources.sort(key=lambda r:r['id'] not in matched)
+    if any(not o.get('sources') for opts in result.values() for o in opts) and not initial:
+        mode='Preliminary AI engineering screening · unverified options require review'
     return dict(stages=rank(result,ctx),mode=mode,sources=sources[:16],
                 unresolved=[s for s in order if s not in result])
 
