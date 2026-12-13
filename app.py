@@ -240,7 +240,7 @@ def run_once(key,fn):
   return {'result':result,'sources':list(S.sources)}
  if key not in S.done:
   try:
-   S.done[key]=build() if S.get('project_definition',{}).get('document') and key=='investment_v588' else cached('stage',['quota-batch-1',key,S.done.get('engineering',{}).get('selected_route') if key=='investment_v588' else None,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
+   S.done[key]=build() if S.get('project_definition',{}).get('document') and key=='investment_v588' else cached('stage',['quota-batch-1',key,{'version':2,'requested':S.get('location_extra_candidates',[]),'feedstock':S.get('project_definition',{}).get('feedstock',[])} if key=='locations_v586' else S.done.get('engineering',{}).get('selected_route') if key=='investment_v588' else None,S.project.strip().casefold(),S.unit.strip().casefold(),S.capacity,S.site,S.route,S.get('case'),S.a,[(r['url'],r['text']) for r in S.sources]],build)
    saved=S.done[key];S.sources=saved['sources'];S.done[key]=saved['result']
   except Exception as e:
    S[key+'_error']=str(e)
