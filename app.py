@@ -282,6 +282,8 @@ def show(m):
   st.dataframe(pd.DataFrame([{'Indicator':k,'Value':v} for k,v in m.items()]),hide_index=True)
   for finding in design_findings(m,S.a):st.warning(finding)
 def reset_downstream():
+ for k in list(S.keys()):
+  if k.startswith(('early_','eng72_','eng73_','eng74_','grade_','navigate_','market_plant_')) or k in ('manual_inputs','stage_nav_revision'):S.pop(k,None)
  S.pop('market_plant_baseline',None);S.pop('market_plant_basis',None)
  S.done={};S.a={};S.basis={};S.ai_usage={};S.pop('assistant_history',None);S.pop('search_errors',None);S.pop('location_diagnostics',None);S.pop('investment_draft',None);S.pop('scenario_draft',None);S.sources=[];S.site=None;S.route=None;S.pop('location_attempted',None);S.pop('location_extra_candidates',None);S.pop('location_add_name',None);S.pop('location_dropdown',None);S.pop('location_provisional',None);S.pop('engineering_attempted',None)
 st.title('FeasibilityAI | Oman');st.caption('Guided industrial investment assessment · CHPE5412 · V7.2.8')
@@ -363,7 +365,8 @@ if S.step==0:
  if not upload and S.get('definition_identified_name',project.strip())!=project.strip() and not S.get('active_definition_template'):
   for field in ('sector','product','capacity','hours','years','utilization'):
    S['definition_'+field]='' if field in ('sector','product') else None
-  for field in ('identified_name','research_batch','recommendations','ai_applied'):
+  S.sources=[];S.pop('search_errors',None)
+  for field in ('identified_name','research_batch','recommendations','ai_applied','overview','feedstock','routes','classification','provisional'):
    S.pop('definition_'+field,None)
  if research_requested:
   S.pop('definition_research_batch',None)
@@ -379,8 +382,8 @@ if S.step==0:
     def safe_project_search(topic):
      try:return collect(query if topic==topics[1] else project.strip(),extra=topic)
      except Exception as exc:return [],[str(exc)]
-    cache_key=' '.join(project.casefold().split())
-    snapshot=cached('completed_project_v711_numeric',cache_key,lambda:None)
+    cache_key=[' '.join(project.casefold().split()),*[str(S.get('definition_'+k,'')).strip().casefold() for k in ('sector','product','unit')],S.get('doc_token')]
+    snapshot=cached('completed_project_v713_scoped',cache_key,lambda:None)
     if snapshot:
      groups,result=restore_snapshot(snapshot,register_evidence)
      project_rows=project_evidence(project,groups)
@@ -641,7 +644,8 @@ if S.step==0:
    if 'technology' in imported:definition['routes']=[imported['technology']['value']]
    definition['specification']=' · '.join(k+' '+imported[k]['value'] for k in ('machines','resources') if k in imported)
   if definition!=prior or manual!=bool(S.get('manual')):
-   saved=list(S.sources) if suggested or identity==S.get('identity') else []
+   batch=S.get('definition_research_batch')
+   saved=list({row['id']:row for group in batch[1] for row in group}.values()) if batch and batch[0]==project.strip() else list(S.sources) if identity==S.get('identity') or upload else []
    reset_downstream();S.sources=saved
   if identity!=S.get('identity'):
    S['manual_inputs']={}
@@ -660,11 +664,18 @@ elif S.step==1:
  product=S.get('project_definition',{}).get('product') or S.project
  choices=['Domestic','Export','Mixed domestic and export','Other','Undetermined']
  def market_research():
-  rr=research(str(product)+' Oman domestic industrial buyers fertilizer feedstock export offtake alternative end uses commercial demand')
-  result=ask('For product '+str(product)+' in project '+S.project+', identify distinct commercial routes by customer/end use and sales channel, not merely geographic destinations. Investigate domestic Oman buyers, export and other applicable end uses; do not invent candidates as verified facts. Group geographic destinations within a route. Return options array with unique name, channel (Domestic, Export, Mixed domestic and export, or Other), destination, infrastructure, delivery_terms, advantages, disadvantages, basis, exact quote, source_ids. Return recommendation object with name exactly matching one option, short comparative basis, exact quote and source_ids. A preliminary inference may use relevant cited evidence without claiming confirmed offtake. No scores.',rr)
-  S.done['market_options']=[{**x,'discovery_status':'Source quote verified' if evidence(x) else 'Preliminary candidate — verify evidence'} for x in items(result,'options') if str(x.get('name','')).strip() and x.get('channel') in choices[:-1]][:8]
-  S.done['early_recommendation']=result.get('recommendation') or {}
-  S.pop('early_route',None)
+  from market_recovery import normalize_market, discover_market
+  definition=S.get('project_definition',{})
+  subject=' '.join([str(product),str(definition.get('specification','')),str(definition.get('overview',''))])[:450]
+  def search_market(topic):
+   records,errors=collect(str(product),extra=topic+' '+subject)
+   return register_evidence(records,errors)
+  result=discover_market(subject,S.project,search_market,ask)
+  if not result['options']:
+   raise RuntimeError('No usable commercial routes returned. Retry research or select a preliminary sales channel.')
+  S.done['market_options']=[{**x,'discovery_status':'Source quote verified' if evidence(x) else 'Preliminary candidate — verify evidence'} for x in result['options']]
+  S.done['early_recommendation']=result['recommendation']
+  S.pop('early_route',None);S.pop('early_channel',None)
  if st.button('Research potential markets',key='early_market_research'):
   try:market_research()
   except Exception as exc:st.warning(str(exc))
